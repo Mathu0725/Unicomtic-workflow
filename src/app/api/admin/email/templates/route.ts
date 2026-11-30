@@ -65,6 +65,7 @@ export const GET = route(async () => {
   const entries = notificationTemplates.map((definition) => ({
     ...definition,
     ...savedTemplate(db, definition.id),
+    ...(definition.id === "registration_confirmation" ? { actionLabel: undefined } : {}),
     documentCopy: Boolean(correctedTemplateCopy[definition.id]),
     key: `system:${definition.id}`,
     kind: "system",

@@ -80,7 +80,12 @@ it("uses the saved confirmation for new receipts while keeping queued content im
   let db = await readDatabase(), original = db.outbox[0].payload.html;
   expect(db.outbox[0].payload.subject).toContain("Hello Template Student");
   expect(original).toContain("வணக்கம் Template Student");
-  expect(original).toContain("Track your admission progress");
+  expect(original).not.toContain("Track your admission progress");
+  expect(original).not.toContain("/status?ref=");
+  const dispatched = secureCandidateEmail(db, db.outbox[0].payload).html;
+  expect(dispatched).not.toContain("Track your admission progress");
+  expect(dispatched).toContain("Complete your application");
+  expect(dispatched).toContain("/access#token=");
   expect((await save("registration_confirmation", { expectedVersion: 1, subject: "Changed", body: "Updated message" })).status).toBe(200);
   db = await readDatabase(); expect(db.outbox[0].payload.html).toBe(original);
 });
@@ -98,8 +103,29 @@ it("applies per-form applicant and staff templates, including the formerly ignor
   });
   const jobs = (await readDatabase()).outbox.filter(job => job.type === "email");
   expect(jobs[0].payload.subject).toMatch(/^Form confirmation REG-/);
+  expect(jobs[0].payload.html).not.toContain("Track your admission progress");
+  expect(jobs[0].payload.html).not.toContain("/status?ref=");
+  expect(secureCandidateEmail(await readDatabase(), jobs[0].payload).html).not.toContain("/access#token=");
   expect(jobs[1].payload.subject).toBe("Staff alert Template Student");
   expect(jobs[1].payload.html).toContain("Count 1");
+});
+it("omits tracking from a registration form using the shared template while retaining application tracking", async () => {
+  await transaction(db => {
+    const form = db.customForms.find(item => item.type === "registration")!;
+    form.email_automation.enabled = true;
+    form.email_automation.send_applicant_email = true;
+    form.email_automation.send_admin_notification = false;
+    form.email_automation.applicant_template = "registration_confirmation";
+    notifySubmission(db.students[0], db.registrations[0], undefined, undefined, form);
+    notifySubmission(db.students[0], db.registrations[0], { id: "application-test", application_no: "APP-TEST" } as any);
+  });
+  const db = await readDatabase();
+  const registration = db.outbox.find(job => job.payload.templateId === "registration_confirmation")!;
+  const application = db.outbox.find(job => job.payload.templateId === "application_confirmation")!;
+  expect(registration.payload.html).not.toContain("/status?ref=");
+  expect(secureCandidateEmail(db, registration.payload).html).not.toContain("Track your admission progress");
+  expect(application.payload.html).toContain("/status?ref=");
+  expect(secureCandidateEmail(db, application.payload).html).toContain("Track your admission progress");
 });
 it("records an invalid form template as blocked without substituting a different receipt or losing the submission", async () => {
   await transaction(db => {

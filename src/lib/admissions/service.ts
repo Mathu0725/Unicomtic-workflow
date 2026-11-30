@@ -113,6 +113,7 @@ export function notifySubmission(student: Student, reg: Registration, app?: Appl
     const trackingUrl = `${(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "")}/status?ref=${encodeURIComponent(reg.reference_no)}`;
     const vars = { ...(sub?.data || {}), ...admissionEmailVariables(db, student, reg), reference: ref, reference_no: ref, fullName: student.full_name, student_name: student.full_name, title: form?.title || "", formTitle: form?.title || (app ? "Application" : "Registration"), district: student.district, preferredProgram: sub?.data?.preferredProgram || "To be confirmed", submission_date: now().slice(0, 10), submissionType: app ? "application" : "registration", applicationCount: db.applications.length, registrationCount: db.registrations.length };
     const templateId = form && !["registration", "application"].includes(form.type) ? "form_confirmation" : app ? "application_confirmation" : "registration_confirmation";
+    const registrationReceipt = !app && (!form || form.type === "registration");
     const invitationForm = form?.type === "registration" && db.customForms.find(target => target.id === form.email_automation.invitation_form_id && target.type === "application" && target.campaign_id === reg.campaign_id && !formAvailabilityProblem(target));
     const candidateContext = { stage: app ? "application" : "registration", recordId: app?.id || reg.id, registrationId: reg.id, applicationId: app?.id, studentId: student.id, reference: ref };
     const queueMessage = (key: string, payload: Record<string, any>, problem: string) => {
@@ -133,7 +134,7 @@ export function notifySubmission(student: Student, reg: Registration, app?: Appl
     if (!hasWorkshopConfirmation && (!form || (form.email_automation.enabled && form.email_automation.send_applicant_email))) {
         const selectedTemplate = form?.email_automation.applicant_template;
         const usesFormTemplate = Boolean(form?.email_automation.enabled && (!selectedTemplate || selectedTemplate === "form"));
-        const receipt = renderNotification(db, selectedTemplate && selectedTemplate !== "form" ? selectedTemplate : templateId, vars, trackingUrl);
+        const receipt = renderNotification(db, selectedTemplate && selectedTemplate !== "form" ? selectedTemplate : templateId, vars, registrationReceipt ? undefined : trackingUrl);
         let { subject, html } = receipt, problem = "";
         if (usesFormTemplate && form) {
             problem = templateProblem({ subject: form.email_automation.applicant_subject, body: form.email_automation.applicant_body_html }, Object.keys(vars));
@@ -142,7 +143,7 @@ export function notifySubmission(student: Student, reg: Registration, app?: Appl
             if (!htmlEmailText(rendered.bodyHtml).trim()) problem ||= "Message body is empty.";
             if (!problem) {
                 subject = rendered.subject;
-                html = rendered.bodyHtml + `<p><a href="${escaped(trackingUrl)}">${escaped(savedTemplate(db, templateId).actionLabel || "Track your admission progress")}</a></p>`;
+                html = rendered.bodyHtml + (registrationReceipt ? "" : `<p><a href="${escaped(trackingUrl)}">${escaped(savedTemplate(db, templateId).actionLabel || "Track your admission progress")}</a></p>`);
             }
         }
         if (!problem && !app && reg.status === "invited" && (!form || invitationForm))

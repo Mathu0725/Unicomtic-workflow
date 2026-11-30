@@ -4,7 +4,7 @@ Open **Communications → Email Templates** in the admin portal. **Form routing*
 
 The editor covers registration and application confirmations, staff submission alerts, application invitations, workshop bookings and reminders, interviews, final results, candidate access links, student reminders, personal candidate messages, and sender test notifications.
 
-Copy the available `{{variable}}` tokens exactly. The portal fills them with the recipient's details when a new message is queued. Automatic links are added by the portal; templates with a link also offer a button label. Candidate access links retain their expiry notice.
+Copy the available `{{variable}}` tokens exactly. The portal fills them with the recipient's details when a new message is queued. Registration confirmations do not automatically include a tracking link; form routing can still add an application invitation. Other templates with an automatic link offer a button label. Candidate access links retain their expiry notice.
 
 ## Form confirmations and staff alerts
 
