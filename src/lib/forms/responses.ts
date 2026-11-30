@@ -1,4 +1,5 @@
 import type { FormField, FormSubmission } from "../data/store";
+import { formatSubmissionTime } from "./submission-time";
 const csvCell = (input: unknown) => {
   let value =
     input === null || input === undefined
@@ -33,7 +34,7 @@ export function responseCsv(
       ["Reference No", "Submitted Date", ...keys.map(label)],
       ...submissions.map((submission) => [
         submission.reference_no,
-        submission.created_at,
+        formatSubmissionTime(submission.created_at),
         ...keys.map((key) => submission.data[key]),
       ]),
     ]

@@ -1,5 +1,6 @@
 import type { CustomForm, DatabaseStore, FormSubmission } from "../data/store";
 import { ProviderError, providerFailure } from "../errors/provider-error";
+import { formatSubmissionTime } from "../forms/submission-time";
 import { sheetTabKey } from "../workshops/sheet-config";
 import { googleRequest } from "./oauth";
 import { formResponseAnswers, formResponseColumns } from "./form-response-columns";
@@ -100,7 +101,7 @@ export async function syncFormResponses(db: DatabaseStore, form: CustomForm, sub
     for (const sub of unique) {
       const registration = db.registrations.find(item => item.id === sub.registration_id);
       const application = db.applications.find(item => item.id === sub.application_id);
-      const answers = [...formResponseAnswers(questions, sub), sub.created_at, application?.status || registration?.status || ""];
+      const answers = [...formResponseAnswers(questions, sub), formatSubmissionTime(sub.created_at), application?.status || registration?.status || ""];
       for (let i = 0; i < columns.length; i++) {
         const column = indexes.get(columns[i].key)!;
         update(rowIndexes.get(sub.id)!, column, answers[i], column === anchorColumn ? `${notePrefix}${sub.id}` : undefined);

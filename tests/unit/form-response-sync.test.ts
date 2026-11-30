@@ -34,7 +34,7 @@ it("writes only question columns, submission time and status, with row identity 
   const requests = JSON.parse(write![1].body).requests;
   const cells = requests.filter((item: any) => item.updateCells).map((item: any) => ({ ...item.updateCells.start, value: item.updateCells.rows[0].values[0].userEnteredValue.stringValue }));
   expect(cells.filter((item: any) => item.rowIndex === 0).map((item: any) => item.value)).toEqual(["Full Name", "NIC number", "Mobile Number", "Email Address", "District", "Submitted at", "Status"]);
-  expect(cells.filter((item: any) => item.rowIndex === 1).map((item: any) => item.value)).toEqual(["Example", "123", "077", "test@example.com", "Jaffna", "2026-01-01T10:00:00Z", "registered"]);
+  expect(cells.filter((item: any) => item.rowIndex === 1).map((item: any) => item.value)).toEqual(["Example", "123", "077", "test@example.com", "Jaffna", "2026-01-01 15:30:00.000", "registered"]);
   expect(cells.some((item: any) => item.value === "response-1" || item.value === "fld_nic")).toBe(false);
   expect(requests.some((item: any) => item.updateCells?.rows?.[0]?.values?.[0]?.note === "UTICX_RESPONSE:response-1")).toBe(true);
 });

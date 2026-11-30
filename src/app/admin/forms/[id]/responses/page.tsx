@@ -5,6 +5,7 @@ import { Notice as RequestNotice } from "@/components/live-data";
 import { useState, useEffect, useCallback } from "react";
 import { fetchWithTimeout, readJson, responseError } from "@/lib/client/api";
 import FormResponseDetails from "@/components/form-response-details";
+import { formatSubmissionTime } from "@/lib/forms/submission-time";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { 
@@ -303,7 +304,7 @@ export default function FormResponsesPage() {
                       <button type="button" onClick={() => setSelectedResponse(sub)} className="text-left underline decoration-blue-200 underline-offset-4">{sub.reference_no}</button>
                     </td>
                     <td className="p-3.5 text-slate-400 text-[11px] whitespace-nowrap">
-                      {new Date(sub.created_at).toLocaleDateString()}
+                      {formatSubmissionTime(sub.created_at)}
                     </td>
                     {fields.slice(0, 6).map((field) => (
                       <td key={field.id} className="p-3.5 font-medium text-slate-800 truncate max-w-[160px]">

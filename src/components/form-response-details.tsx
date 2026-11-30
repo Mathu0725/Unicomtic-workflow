@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import type { FormField, FormSubmission } from "@/lib/data/store";
+import { formatSubmissionTime } from "@/lib/forms/submission-time";
 export default function FormResponseDetails({
   submission,
   fields,
@@ -32,7 +33,7 @@ export default function FormResponseDetails({
             {submission.reference_no}
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            {new Date(submission.created_at).toLocaleString()}
+            {formatSubmissionTime(submission.created_at)} (Sri Lanka)
           </p>
         </div>
         <button
