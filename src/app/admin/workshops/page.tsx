@@ -1,6 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import DateRangeFilter from "@/components/date-range-filter";
+import { inDateRange, newestFirst } from "@/lib/client/date-filter";
+import { Pagination, usePagination } from "@/components/pagination";
+
 import {
   api,
   useLiveData,
@@ -24,6 +28,8 @@ export default function WorkshopsPage() {
     [search, setSearch] = useState(""),
     [message, setMessage] = useState(""),
     [failure, setFailure] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [attachments, setAttachments] = useState<WorkshopAttachmentResult[]>([]);
   useEffect(() => {
     const controller = new AbortController();
@@ -35,6 +41,8 @@ export default function WorkshopsPage() {
     return () => controller.abort();
   }, []);
   const workshops: Summary[] = data?.workshops || [];
+  const filteredWorkshops = workshops.filter((w) => inDateRange(w.start_time, fromDate, toDate) && [w.title, w.venue, w.campaignTitle].join(" ").toLowerCase().includes(search.toLowerCase())).sort((a, b) => newestFirst(a.created_at, b.created_at));
+  const pagination = usePagination(filteredWorkshops);
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -80,22 +88,16 @@ export default function WorkshopsPage() {
           className={inputClass + " mt-2"}
           placeholder="Name, intake or venue"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); pagination.setPage(1); }}
         />
       </label>
+      <DateRangeFilter label="Workshop start date" from={fromDate} to={toDate} onChange={(from, to) => { setFromDate(from); setToDate(to); pagination.setPage(1); }} />
       <p className="text-sm text-slate-500">
-        {workshops.length} workshops · Each workshop has its own participant
+        {filteredWorkshops.length} workshops · Each workshop has its own participant
         list and emails.
       </p>
       <div className="grid gap-4 lg:grid-cols-2">
-        {workshops
-          .filter((w) =>
-            [w.title, w.venue, w.campaignTitle]
-              .join(" ")
-              .toLowerCase()
-              .includes(search.toLowerCase()),
-          )
-          .map((w) => (
+        {pagination.items.map((w) => (
             <article key={w.id} className={panelClass}>
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -122,7 +124,7 @@ export default function WorkshopsPage() {
                 <br />
                 {w.venue}
               </p>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {[
                   ["Total seats", w.capacity || "Unlimited"],
                   ["Booked", w.bookedCount],
@@ -148,8 +150,9 @@ export default function WorkshopsPage() {
             </article>
           ))}
       </div>
-      {data && !workshops.length && (
-        <p>No workshops planned yet. Create one to get started.</p>
+      {data && <Pagination {...pagination} />}
+      {data && !filteredWorkshops.length && (
+        <p>{workshops.length ? "No workshops match your search." : "No workshops planned yet. Create one to get started."}</p>
       )}
     </div>
   );

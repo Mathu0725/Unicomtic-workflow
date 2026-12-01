@@ -1,5 +1,9 @@
 "use client";
 import { useRef, useState } from "react";
+import DateRangeFilter from "@/components/date-range-filter";
+import { inDateRange, newestFirst } from "@/lib/client/date-filter";
+import { Pagination, usePagination } from "@/components/pagination";
+
 import type {
   workshopDetail,
   workshopSummary,
@@ -33,12 +37,14 @@ export default function WorkshopParticipants({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const lock = useRef(false),
     endpoint =
       "/api/admin/workshops/" + encodeURIComponent(workshop.id) + "/bookings";
   const rows = workshop.bookings.filter(
     (b) =>
-      (status === "all" || b.status === status) &&
+      (status === "all" || b.status === status) && inDateRange(b.created_at, fromDate, toDate) &&
       [
         b.studentName,
         b.email,
@@ -51,7 +57,8 @@ export default function WorkshopParticipants({
         .join(" ")
         .toLowerCase()
         .includes(search.toLowerCase()),
-  );
+  ).sort((a, b) => newestFirst(a.created_at, b.created_at));
+  const pagination = usePagination(rows);
   function csv() {
     const cell = (value: unknown) =>
       '"' +
@@ -144,7 +151,7 @@ export default function WorkshopParticipants({
             className={inputClass}
             placeholder="Name, phone, email or reference"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); pagination.setPage(1); }}
           />
         </label>
         <label className="text-xs font-semibold">
@@ -152,7 +159,7 @@ export default function WorkshopParticipants({
           <select
             className={inputClass}
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => { setStatus(e.target.value); pagination.setPage(1); }}
           >
             <option value="all">All bookings</option>
             <option value="confirmed">Confirmed</option>
@@ -163,6 +170,7 @@ export default function WorkshopParticipants({
           Export these {rows.length} records
         </button>
       </div>
+      <DateRangeFilter label="Booking date" from={fromDate} to={toDate} onChange={(from, to) => { setFromDate(from); setToDate(to); pagination.setPage(1); }} />
       <p className="text-sm text-slate-600">
         {rows.length} matching bookings in {workshop.title}.
       </p>
@@ -249,7 +257,7 @@ export default function WorkshopParticipants({
             </tr>
           </thead>
           <tbody>
-            {rows.map((b) => (
+            {pagination.items.map((b) => (
               <tr key={b.id} className="border-b align-top">
                 <td className="p-3">
                   <strong>{b.studentName}</strong>
@@ -266,7 +274,7 @@ export default function WorkshopParticipants({
                 <td className="p-3 text-xs">
                   <strong>{b.moved_to ? "Moved" : b.status}</strong>
                   <br />
-                  {new Date(b.created_at).toLocaleString()}
+                  {new Date(b.created_at).toLocaleString("en-GB", { timeZone: "Asia/Colombo" })}
                   <br />
                   <span className="break-all text-slate-500">{b.id}</span>
                 </td>
@@ -343,6 +351,7 @@ export default function WorkshopParticipants({
           </tbody>
         </table>
       </div>
+      <Pagination {...pagination} />
     </div>
   );
 }

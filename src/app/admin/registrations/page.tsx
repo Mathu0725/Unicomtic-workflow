@@ -1,4 +1,7 @@
 "use client";
+import DateRangeFilter from "@/components/date-range-filter";
+import { inDateRange, newestFirst } from "@/lib/client/date-filter";
+import { Pagination, usePagination } from "@/components/pagination";
 import { apiResponse } from "@/lib/client/api";
 import { Notice as RequestNotice } from "@/components/live-data";
 
@@ -26,11 +29,18 @@ export default function AdminRegistrationsPage() {
   const [districtFilter, setDistrictFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
   const [search, setSearch] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inviting, setInviting] = useState(false);
   const [banner, setBanner] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
+  const filteredRegistrations = registrations.filter(r => inDateRange(r.created_at, fromDate, toDate)).sort((a, b) => newestFirst(a.created_at, b.created_at));
+  const pagination = usePagination(filteredRegistrations);
+
   const fetchRegistrations = async () => {
+    pagination.setPage(1);
+    setSelectedIds([]);
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -57,9 +67,9 @@ export default function AdminRegistrationsPage() {
 
   const handleSelectAll = (checked: boolean) => {
     if (checked) {
-      setSelectedIds(registrations.map((r) => r.id));
+      setSelectedIds((current) => Array.from(new Set([...current, ...pagination.items.map((r) => r.id)])));
     } else {
-      setSelectedIds([]);
+      setSelectedIds((current) => current.filter((id) => !pagination.items.some((r) => r.id === id)));
     }
   };
 
@@ -97,9 +107,9 @@ export default function AdminRegistrationsPage() {
   };
 
   const exportCSV = () => {
-    if (registrations.length === 0) return;
+    if (filteredRegistrations.length === 0) return;
     const headers = ["Reference", "Full Name", "Email", "Phone", "NIC", "District", "Status", "Registered At"];
-    const rows = registrations.map((r) => [
+    const rows = filteredRegistrations.map((r) => [
       r.reference_no,
       `"${r.studentName}"`,
       r.email,
@@ -162,8 +172,8 @@ export default function AdminRegistrationsPage() {
 
       {/* Filter Toolbar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="flex flex-1 w-full md:w-auto gap-3 items-center">
-          <div className="relative flex-1">
+        <div className="flex min-w-0 flex-1 w-full md:w-auto gap-3 items-center">
+          <div className="relative min-w-0 flex-1">
             <input
               type="text"
               value={search}
@@ -224,6 +234,8 @@ export default function AdminRegistrationsPage() {
         </div>
       </div>
 
+      <DateRangeFilter label="Registration date" from={fromDate} to={toDate} onChange={(from, to) => { setFromDate(from); setToDate(to); pagination.setPage(1); setSelectedIds([]); }} />
+
       {/* Registrations Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
@@ -234,7 +246,8 @@ export default function AdminRegistrationsPage() {
                   <input
                     type="checkbox"
                     onChange={(e) => handleSelectAll(e.target.checked)}
-                    checked={registrations.length > 0 && selectedIds.length === registrations.length}
+                    aria-label="Select registrations on this page"
+                    checked={pagination.items.length > 0 && pagination.items.every((r) => selectedIds.includes(r.id))}
                     className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                   />
                 </th>
@@ -256,14 +269,14 @@ export default function AdminRegistrationsPage() {
                     Loading registrations...
                   </td>
                 </tr>
-              ) : registrations.length === 0 ? (
+              ) : filteredRegistrations.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="p-8 text-center text-slate-400">
                     {pageError ? "Data could not be loaded. Use refresh to try again." : "No registrations found matching criteria."}
                   </td>
                 </tr>
               ) : (
-                registrations.map((r) => {
+                pagination.items.map((r) => {
                   const isSelected = selectedIds.includes(r.id);
                   return (
                     <tr key={r.id} className={`hover:bg-slate-50/80 transition ${isSelected ? "bg-blue-50/50" : ""}`}>
@@ -308,7 +321,7 @@ export default function AdminRegistrationsPage() {
                         </span>
                       </td>
                       <td className="p-3.5 text-slate-400 text-[11px]">
-                        {new Date(r.created_at).toLocaleDateString()}
+                        {new Date(r.created_at).toLocaleDateString("en-GB", { timeZone: "Asia/Colombo" })}
                       </td>
                       <td className="p-3.5"><Link href={`/admin/email?stage=registration&candidate=${encodeURIComponent(r.id)}`} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700"><Mail className="h-3.5 w-3.5" />Email</Link></td>
                     </tr>
@@ -318,6 +331,7 @@ export default function AdminRegistrationsPage() {
             </tbody>
           </table>
         </div>
+        {!loading && <Pagination {...pagination} />}
       </div>
       <CandidateEmailEditor target={emailTarget} onClose={() => setEmailTarget(null)} onSaved={result => { setRegistrations(current => current.map(record => record.student_id === result.studentId ? { ...record, email: result.email } : record)); setBanner({ type: "success", message: result.message }); }} />
     </div>

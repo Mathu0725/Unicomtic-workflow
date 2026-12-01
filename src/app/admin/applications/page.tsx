@@ -1,4 +1,7 @@
 "use client";
+import DateRangeFilter from "@/components/date-range-filter";
+import { inDateRange, newestFirst } from "@/lib/client/date-filter";
+import { Pagination, usePagination } from "@/components/pagination";
 import { apiResponse } from "@/lib/client/api";
 import { Notice as RequestNotice } from "@/components/live-data";
 
@@ -20,12 +23,19 @@ export default function AdminApplicationsPage() {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("All");
   const [search, setSearch] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [selectedApp, setSelectedApp] = useState<ApplicationListItem | null>(
     null,
   );
   const listRequest = useRef<AbortController | null>(null);
 
+  const applicationDate = (app: ApplicationListItem) => app.submitted_at || app.created_at;
+  const filteredApplications = applications.filter(app => inDateRange(applicationDate(app), fromDate, toDate)).sort((a, b) => newestFirst(applicationDate(a), applicationDate(b)));
+  const pagination = usePagination(filteredApplications);
+
   const fetchApplications = async () => {
+    pagination.setPage(1);
     listRequest.current?.abort();
     const controller = new AbortController();
     listRequest.current = controller;
@@ -136,6 +146,8 @@ export default function AdminApplicationsPage() {
         </div>
       </div>
 
+      <DateRangeFilter label="Application submitted date" from={fromDate} to={toDate} onChange={(from, to) => { setFromDate(from); setToDate(to); pagination.setPage(1); }} />
+
       {/* Applications Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
@@ -157,16 +169,16 @@ export default function AdminApplicationsPage() {
                     Loading applications...
                   </td>
                 </tr>
-              ) : applications.length === 0 ? (
+              ) : filteredApplications.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="p-8 text-center text-slate-400">
                     {pageError
                       ? "Data could not be loaded. Use refresh to try again."
-                      : "No applications submitted yet."}
+                      : "No applications match the selected filters."}
                   </td>
                 </tr>
               ) : (
-                applications.map((app) => (
+                pagination.items.map((app) => (
                   <tr key={app.id} className="hover:bg-slate-50/80 transition">
                     <td className="p-3.5 font-mono font-bold text-indigo-700">
                       {app.application_no}
@@ -229,6 +241,7 @@ export default function AdminApplicationsPage() {
             </tbody>
           </table>
         </div>
+        {!loading && <Pagination {...pagination} />}
       </div>
 
       <CandidateEmailEditor
