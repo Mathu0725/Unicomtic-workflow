@@ -1,0 +1,4 @@
+export type SmsKind = "application_pending" | "workshop_unbooked" | "workshop_booked" | "attendance_pending" | "workshop_missed" | "workshop_tomorrow" | "direct";
+export type SmsTemplate = { id: string; name: string; kind: SmsKind; body: string; active: boolean; updatedAt: string };
+export type SmsJob = { id: string; campaignId: string; kind: SmsKind; candidateId: string; phone: string; body: string; templateBody: string; contextHash?: string; isTest?: boolean; sender: string; segments: number; createdAt: string; status: "queued" | "sending" | "accepted" | "failed" | "uncertain" | "skipped"; attemptedAt?: string; leaseUntil?: string; providerId?: string; error?: string; completedAt?: string };
+export type SmsState = { settings: { sender: string; dailyLimit: number; unitPrice?: number; autoWorkshop: boolean; autoTime: string; autoTemplateId: string; workshopIds: string[] }; templates: SmsTemplate[]; jobs: SmsJob[]; lastAutoScanDay?: string };

@@ -38,6 +38,7 @@ const navigationItems: NavigationItem[] = [
       { name: "Email Center", href: "/admin/email", icon: Mail },
       { name: "Email Templates", href: "/admin/email/templates", icon: FileText },
       { name: "Student Reminders", href: "/admin/reminders", icon: Mail },
+      { name: "SMS Center", href: "/admin/sms", icon: Mail },
     ],
   },
   {

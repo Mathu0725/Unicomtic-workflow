@@ -4,9 +4,14 @@ import { processOutbox } from "./outbox";
 import { queueWorkshopAutomatic } from "../workshops/notifications";
 import { AppError } from "../errors/app-error";
 import { recordEvent } from "../observability/logger";
+import { runSmsQueue, smsWorkerHasWork } from "../sms/worker";
 
 export async function runScheduledQueue() {
     const id = randomUUID(), started = Date.now();
+    // SMS has its own durable queue and must run even when the email queue is idle.
+    if (process.env.TEXTLK_API_TOKEN) {
+        try { if (await smsWorkerHasWork()) await runSmsQueue(); } catch { recordEvent("SMS_WORKER_FAILED", { status: 503 }); }
+    }
     const fastPath = await tryIdleQueueWorkerTick();
     if (fastPath === "already_running") return { skipped: true, reason: "already_running", sent: 0, failed: 0, processed: 0, batches: 0 };
     if (fastPath === "idle") return { skipped: false, sent: 0, failed: 0, processed: 0, batches: 0 };
@@ -62,4 +67,3 @@ export async function runScheduledQueue() {
         }
     }
 }
-
