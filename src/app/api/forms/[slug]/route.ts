@@ -3,7 +3,7 @@ import { route, RequestError } from "@/lib/http";
 import { getDb } from "@/lib/data/store";
 import { availableWorkshops, submitCustomForm } from "@/lib/admissions/service";
 import { hasDriveAccess } from "@/lib/google/oauth";
-import { requireFormAccess } from "@/lib/security/candidate-access";
+import { CANDIDATE_COOKIE, requireCandidateAccess, requireFormAccess } from "@/lib/security/candidate-access";
 import { documentAnswer } from "@/lib/documents/receipts";
 import { findPublicForm } from "@/lib/forms/public-links";
 import {
@@ -13,7 +13,15 @@ import {
 import { cleanRichText } from "@/lib/forms/rich-text";
 import { formAvailabilityProblem } from "@/lib/forms/field-rules";
 import { candidateSessionAllowsForm, formRequiresCandidateAccess } from "@/lib/forms/access";
+import { GOOGLE_FORM_IMPORT_SOURCE } from "@/lib/admissions/imported-registration";
 export const dynamic = "force-dynamic";
+function optionalOpenAccess(db: Parameters<typeof requireCandidateAccess>[0], req: Parameters<typeof requireCandidateAccess>[1], form: { type: string; campaign_id?: string }) {
+  if (form.type !== "application" || !req.cookies.has(CANDIDATE_COOKIE)) return undefined;
+  try {
+    const access = requireCandidateAccess(db, req);
+    return access.registration.source === GOOGLE_FORM_IMPORT_SOURCE && access.claims.purpose === "apply" && (!form.campaign_id || form.campaign_id === access.registration.campaign_id) ? access : undefined;
+  } catch { return undefined; }
+}
 export const GET = route(
   async (
     req,
@@ -105,9 +113,12 @@ export const POST = route(
       );
     if (!body.data || typeof body.data !== "object" || Array.isArray(body.data))
       throw new RequestError("Invalid submission.");
-    const access = formRequiresCandidateAccess(form)
+    let access = formRequiresCandidateAccess(form)
       ? requireFormAccess(getDb(), req, form)
       : undefined;
+    // An open form remains open, but an email-verified imported candidate can
+    // safely attach their missing NIC to their existing registration.
+    if (!access) access = optionalOpenAccess(getDb(), req, form);
     if (access) {
       for (const field of form.fields.filter(
         (field) => field.type === "file",
@@ -160,6 +171,7 @@ export const POST = route(
           );
         return access.registration.id;
       }
+      if (form) return optionalOpenAccess(db, req, form)?.registration.id;
     },
   },
 );

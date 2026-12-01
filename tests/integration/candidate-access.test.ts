@@ -13,6 +13,7 @@ import { POST as application } from "../../src/app/api/applications/route";
 import { POST as customForm } from "../../src/app/api/forms/[slug]/route";
 import { canonicalStudent, registrationFor } from "../../src/lib/admissions/service";
 import { signSession, SESSION_COOKIE } from "../../src/lib/security/session";
+import { GOOGLE_FORM_IMPORT_SOURCE } from "../../src/lib/admissions/imported-registration";
 
 let dir: string, cookie: string, token: string, reference: string, secondReference: string;
 function request(url: string, body?: any, credentials = "", extra: Record<string, string> = {}) {
@@ -33,6 +34,30 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
+
+it("requires the verified owner before adding a missing NIC to an imported registration", async () => {
+  let studentId = "";
+  await transaction(db => { studentId = db.students[0].id; db.students[0].nic = ""; db.students[0].nic_last_four = ""; db.registrations[0].source = GOOGLE_FORM_IMPORT_SOURCE; });
+  await expect(transaction(() => canonicalStudent(person(1)))).rejects.toMatchObject({ code: "IMPORTED_IDENTITY_VERIFICATION_REQUIRED" });
+  await expect(transaction(() => canonicalStudent({ ...person(1), nic: person(2).nic }, studentId))).rejects.toMatchObject({ code: "IMPORTED_IDENTITY_VERIFICATION_REQUIRED" });
+  await transaction(() => canonicalStudent(person(1), studentId));
+  const db = await readDatabase();
+  expect(db.students[0]).toMatchObject({ id: studentId, nic: person(1).nic, nic_last_four: person(1).nic.slice(-4) });
+  expect(db.students).toHaveLength(2);
+});
+it("allows an imported candidate to verify and complete an open application without exposing retry receipts", async () => {
+  await transaction(db => { db.students[0].nic = ""; db.students[0].nic_last_four = ""; db.registrations[0].source = GOOGLE_FORM_IMPORT_SOURCE; db.customForms[1].application_mode = "open"; });
+  const db = await readDatabase(), form = db.customForms[1];
+  const requestLink = await requestAccess(request("/api/candidate-access/request", { reference, email: person(1).email, purpose: "apply", formSlug: form.slug }), undefined);
+  expect((await requestLink.json()).redirectTo).toBeUndefined();
+  expect((await readDatabase()).outbox).toHaveLength(1);
+  const body = { data: person(1), expectedFormVersion: form.updated_at }, context = { params: { slug: form.slug } }, headers = { "idempotency-key": "imported-candidate-open-application" };
+  expect((await customForm(request(`/api/forms/${form.slug}`, body), context)).status).toBe(409);
+  expect((await customForm(request(`/api/forms/${form.slug}`, body, cookie, headers), context)).status).toBe(200);
+  const unverified = await customForm(request(`/api/forms/${form.slug}`, body, "", headers), context);
+  expect(unverified.headers.get("Idempotency-Replayed")).toBeNull();
+  expect((await readDatabase()).students[0].nic).toBe(person(1).nic);
+});
 
 it.each(["?ref=REG-UNKNOWN", "?nic=200012345601", ""])("rejects unauthenticated status lookups %s without exposing candidate details", async query => {
   const response = await status(request(`/api/status${query}`), undefined);

@@ -26,6 +26,26 @@ it("shares atomic reservations across overlapping workers and preserves the cap 
   expect(db.outbox.filter(job => job.status === "sent")).toHaveLength(1);
   for (const job of db.outbox.filter(job => job.status === "queued")) { expect(job.attempts).toBe(0); expect(emailJobStatus(job).label).toBe("Waiting for daily limit"); }
 });
+it("paces only the imported batch even across overlapping workers and retry attempts", async () => {
+  await transaction(db => {
+    db.integrations.email_daily_limit = 100;
+    for (let n = 0; n < 3; n++) enqueue(db, "email", `import:${n}`, { to: `import${n}@example.com`, subject: "Saved", html: "", importBatchId: "legacy-2026" });
+  });
+  await Promise.all([processOutbox(), processOutbox(), processOutbox()]);
+  let db = await readDatabase();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(db.outbox.filter(job => job.status === "sent")).toHaveLength(1);
+  expect(db.outbox.filter(job => job.status === "queued")).toHaveLength(2);
+  await transaction(state => {
+    const sent = state.outbox.find(job => job.status === "sent")!;
+    sent.last_attempt_at = new Date(Date.now() - 60_001).toISOString();
+    state.queueControl.email_next_dispatch_at = 0;
+  });
+  await Promise.all([processOutbox(), processOutbox()]);
+  db = await readDatabase();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(db.outbox.filter(job => job.status === "queued")).toHaveLength(1);
+});
 it.each(["temporary", "permanent", "blocked"])("releases an allowance when the provider confirms a %s rejection", async failureKind => {
   await transaction(db => enqueue(db, "email", "reject", { to: "candidate@example.com", subject: "Saved", html: "" }));
   send.mockResolvedValue({ success: false, failureKind, error: "Not accepted", errorCode: "KNOWN_REJECTION" });

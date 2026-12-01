@@ -11,6 +11,7 @@ import {
   savedTemplate,
 } from "@/lib/email/notification-templates";
 import { findPublicForm } from "@/lib/forms/public-links";
+import { GOOGLE_FORM_IMPORT_SOURCE } from "@/lib/admissions/imported-registration";
 export const dynamic = "force-dynamic";
 const schema = z
   .object({
@@ -71,7 +72,8 @@ export const POST = route(
     if (
       purpose === "apply" &&
       form?.type === "application" &&
-      form.application_mode === "open"
+      form.application_mode === "open" &&
+      !(registration?.source === GOOGLE_FORM_IMPORT_SOURCE && student && !student.nic)
     )
       return NextResponse.json({
         success: true,

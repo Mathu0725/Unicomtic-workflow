@@ -18,6 +18,7 @@ import { workshopOptions } from "../workshops/policy";
 import { queueWorkshopConfirmation } from "../workshops/notifications";
 import { workshopConfirmation } from "../workshops/confirmation";
 import type { WorkshopBooking } from "../data/types";
+import { GOOGLE_FORM_IMPORT_SOURCE } from "./imported-registration";
 export const escaped = (value: any) => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 export const normalizeEmail = (value: any) => String(value || "").trim().toLowerCase();
 export const normalizeNic = (value: any) => String(value || "").replace(/\s/g, "").toUpperCase();
@@ -27,13 +28,22 @@ const reference = (prefix: string) => `${prefix}-${new Date().getFullYear().toSt
 export function audit(action: string, entity: string, id: string, changes: any) {
     getDb().auditLogs.push({ id: randomUUID(), action, entity_name: entity, entity_id: id, user_email: "admissions-service", changes, created_at: now() });
 }
-export function canonicalStudent(data: Record<string, any>): Student {
+export function canonicalStudent(data: Record<string, any>, verifiedStudentId?: string): Student {
     const db = getDb(), email = normalizeEmail(data.email), nic = normalizeNic(data.nic), phone = normalizePhone(data.phone);
     const emailError = emailValidationMessage(email);
     if (emailError) throw new RequestError(emailError, 400, { errors: { email: emailError } });
     if (!nicRegex.test(nic) || !phoneRegex.test(phone) || String(data.fullName || "").trim().length < 3)
         throw new RequestError("Full name, valid email, NIC and Sri Lankan mobile number are required.");
     const matches = db.students.filter(s => normalizeEmail(s.email) === email || normalizeNic(s.nic) === nic || normalizePhone(s.phone) === phone);
+    const imported = matches.length === 1 && matches[0].id === verifiedStudentId && !normalizeNic(matches[0].nic) && normalizeEmail(matches[0].email) === email && db.registrations.some(r => r.student_id === matches[0].id && r.source === GOOGLE_FORM_IMPORT_SOURCE);
+    if (imported) {
+        matches[0].nic = nic;
+        matches[0].nic_last_four = nic.slice(-4);
+        audit("IMPORTED_STUDENT_IDENTITY_COMPLETED", "students", matches[0].id, {});
+        return matches[0];
+    }
+    if (matches.some(s => !normalizeNic(s.nic) && db.registrations.some(r => r.student_id === s.id && r.source === GOOGLE_FORM_IMPORT_SOURCE)))
+        throw new RequestError("To complete an earlier registration, verify your email using your registration reference at /apply before submitting this form.", 409, { code: "IMPORTED_IDENTITY_VERIFICATION_REQUIRED", action: "verify_email" });
     if (matches.length > 1 || matches.some(s => normalizeEmail(s.email) !== email || normalizeNic(s.nic) !== nic))
         throw new RequestError("This email, NIC or phone is already associated with another identity. Contact admissions to correct the record.", 409, { isDuplicate: true, code: "IDENTITY_CONFLICT", action: "contact_admissions" });
     if (matches[0])
@@ -229,7 +239,7 @@ export function submitCustomForm(form: CustomForm, input: Record<string, any>, o
     }
     if (Object.keys(errors).length)
         throw new RequestError("Please correct the highlighted fields.", 400, { errors });
-    const student = canonicalStudent(data);
+    const student = canonicalStudent(data, options.verifiedStudentId);
     if (options.verifiedStudentId && student.id !== options.verifiedStudentId) throw new RequestError("Use the details of the candidate verified by this email link.", 403);
     const hadRegistration = db.registrations.some(registration => registration.student_id === student.id && registration.campaign_id === (form.campaign_id || db.campaigns.find(campaign => campaign.is_active)?.id));
     const reg = registrationFor(student, form.campaign_id, form.type !== "registration");

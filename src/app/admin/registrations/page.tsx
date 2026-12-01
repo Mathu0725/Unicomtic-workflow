@@ -2,6 +2,7 @@
 import DateRangeFilter from "@/components/date-range-filter";
 import { inDateRange, newestFirst } from "@/lib/client/date-filter";
 import { Pagination, usePagination } from "@/components/pagination";
+import { GOOGLE_FORM_IMPORT_SOURCE } from "@/lib/admissions/imported-registration";
 import { apiResponse } from "@/lib/client/api";
 import { Notice as RequestNotice } from "@/components/live-data";
 
@@ -295,7 +296,7 @@ export default function AdminRegistrationsPage() {
                         {r.studentName}
                       </td>
                       <td className="p-3.5 font-mono text-slate-700">
-                        {r.nic}
+                        {r.nic || (r.source === GOOGLE_FORM_IMPORT_SOURCE ? "Not provided" : "—")}
                       </td>
                       <td className="p-3.5">
                         <div className="text-slate-900">{r.email}</div>

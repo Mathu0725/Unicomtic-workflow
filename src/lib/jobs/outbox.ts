@@ -20,6 +20,7 @@ import { workshopEmailProblem } from "../workshops/email-policy";
 import { submissionSheetIdentity } from "../google/submission-row";
 import { decisionJobIsCurrent } from "../admissions/decision-notifications";
 import { syncFormResponses } from "../google/form-response-sync";
+import { importEmailReadyAt } from "./import-pacing";
 export function enqueue(db: DatabaseStore, type: OutboxJob["type"], key: string, payload: Record<string, any>) {
     const existing = db.outbox.find(j => j.key === key);
     if (existing)
@@ -126,7 +127,7 @@ export async function processOutbox(limit = 120, timeBudgetMs = 45000, onlyJobId
             }
             const eligible = (job: OutboxJob) => due(job) && (job.type === "sheet"
                 ? !busySheets && (db.queueControl.sheets_next_dispatch_at || 0) <= now
-                : jobBudget(job).canSend && (db.queueControl.email_next_dispatch_at || 0) <= now);
+                : jobBudget(job).canSend && (db.queueControl.email_next_dispatch_at || 0) <= now && importEmailReadyAt(db.outbox, job, now) <= now);
             // Flush a waiting sheet batch first so a large email backlog cannot starve exports.
             const next = db.outbox.find(j => j.type === "sheet" && eligible(j)) || db.outbox.find(eligible);
             if (!next) {
@@ -134,6 +135,7 @@ export async function processOutbox(limit = 120, timeBudgetMs = 45000, onlyJobId
                     j.next_attempt_at ? Date.parse(j.next_attempt_at) : now,
                     j.type === "sheet" ? db.queueControl.sheets_next_dispatch_at || now : db.queueControl.email_next_dispatch_at || now,
                     j.type === "email" && !jobBudget(j).canSend ? Date.parse(jobBudget(j).nextAvailableAt || "") || now + EMAIL_DAY_MS : now,
+                    j.type === "email" ? importEmailReadyAt(db.outbox, j, now) : now,
                 ));
                 return { jobs: [] as OutboxJob[], waitMs: readyTimes.length ? readyTimes.reduce((min, value) => Math.min(min, value), Infinity) - now : 0 };
             }
