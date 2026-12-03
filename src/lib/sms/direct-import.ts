@@ -4,7 +4,8 @@ export const maxContactFileBytes = 2 * 1024 * 1024;
 const maxRows = 2001, maxColumns = 50;
 export type ImportedCell = { value: string; formula?: boolean };
 export type ContactTable = { rows: ImportedCell[][]; sheetName?: string };
-export type ContactSummary = { numbers: string[]; invalid: { row: number; value: string }[]; duplicates: number; restored: number };
+export type ContactPreviewRow = { row: number; value: string; status: "valid" | "invalid" | "duplicate"; normalized?: string };
+export type ContactSummary = { numbers: string[]; invalid: { row: number; value: string }[]; duplicates: number; restored: number; rows: ContactPreviewRow[] };
 
 /** Parsing runs in the browser. The file itself is not sent to the server. */
 export async function readContactFile(file: File): Promise<ContactTable> {
@@ -49,7 +50,7 @@ export function likelyHeader(table: ContactTable) {
   return (table.rows[0] || []).some(cell => /[a-z]/i.test(cell.value)) && !(table.rows[0] || []).some(cell => normalizeSmsPhone(cell.value.trim()));
 }
 export function collectContactNumbers(table: ContactTable, column: number, hasHeader: boolean): ContactSummary {
-  const numbers: string[] = [], invalid: ContactSummary["invalid"] = [], seen = new Set<string>();
+  const numbers: string[] = [], invalid: ContactSummary["invalid"] = [], rows: ContactPreviewRow[] = [], seen = new Set<string>();
   let duplicates = 0, restored = 0;
   table.rows.forEach((row, index) => {
     if (hasHeader && index === 0 || row.every(cell => !cell.value.trim() && !cell.formula)) return;
@@ -57,9 +58,15 @@ export function collectContactNumbers(table: ContactTable, column: number, hasHe
     // An Excel numeric cell may have dropped the leading zero.
     const fixed = /^7\d{8}$/.test(original) ? `0${original}` : original;
     const number = !cell?.formula && normalizeSmsPhone(fixed);
-    if (!number) { invalid.push({ row: index + 1, value: cell?.formula ? "Formula cell; use a plain number" : original || "(empty)" }); return; }
-    if (seen.has(number)) { duplicates++; return; }
+    if (!number) {
+      const value = cell?.formula ? "Formula cell; use a plain number" : original || "(empty)";
+      invalid.push({ row: index + 1, value });
+      rows.push({ row: index + 1, value, status: "invalid" });
+      return;
+    }
+    if (seen.has(number)) { duplicates++; rows.push({ row: index + 1, value: original, status: "duplicate", normalized: number }); return; }
+    rows.push({ row: index + 1, value: original, status: "valid", normalized: number });
     seen.add(number); numbers.push(number); if (fixed !== original) restored++;
   });
-  return { numbers, invalid, duplicates, restored };
+  return { numbers, invalid, duplicates, restored, rows };
 }

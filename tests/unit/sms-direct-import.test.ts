@@ -7,7 +7,13 @@ it("imports the selected CSV phone column, reporting invalid rows and duplicate 
   const table = await readContactFile(file);
   expect(suggestedPhoneColumn(table)).toBe(1);
   expect(likelyHeader(table)).toBe(true);
-  expect(collectContactNumbers(table, 1, true)).toEqual({ numbers: ["94771234567", "94771234568"], duplicates: 1, restored: 1, invalid: [{ row: 5, value: "wrong" }, { row: 6, value: "(empty)" }] });
+  expect(collectContactNumbers(table, 1, true)).toEqual({ numbers: ["94771234567", "94771234568"], duplicates: 1, restored: 1, invalid: [{ row: 5, value: "wrong" }, { row: 6, value: "(empty)" }], rows: [
+    { row: 2, value: "0771234567", status: "valid", normalized: "94771234567" },
+    { row: 3, value: "+94771234567", status: "duplicate", normalized: "94771234567" },
+    { row: 4, value: "771234568", status: "valid", normalized: "94771234568" },
+    { row: 5, value: "wrong", status: "invalid" },
+    { row: 6, value: "(empty)", status: "invalid" },
+  ] });
 });
 
 it("reads Excel first-sheet phone numbers including lost leading zero, and rejects formula cells", async () => {
@@ -19,7 +25,9 @@ it("reads Excel first-sheet phone numbers including lost leading zero, and rejec
   const file = new File([XLSX.write(workbook, { type: "array", bookType: "xlsx" })], "contacts.xlsx");
   const table = await readContactFile(file);
   expect(table.sheetName).toBe("Workshop");
-  expect(collectContactNumbers(table, 0, true)).toEqual({ numbers: ["94771234567"], duplicates: 0, restored: 1, invalid: [{ row: 3, value: "Formula cell; use a plain number" }] });
+  expect(collectContactNumbers(table, 0, true)).toMatchObject({ numbers: ["94771234567"], duplicates: 0, restored: 1, invalid: [{ row: 3, value: "Formula cell; use a plain number" }], rows: [
+    { row: 2, status: "valid" }, { row: 3, status: "invalid" },
+  ] });
 });
 
 it("supports headerless single-column CSV and rejects oversized or unsuitable files", async () => {

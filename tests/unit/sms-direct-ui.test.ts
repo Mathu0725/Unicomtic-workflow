@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import SmsPage from "../../src/app/admin/sms/page";
 
 const mocks = vi.hoisted(() => ({ data: { configured: true, settings: {}, recipients: [], campaigns: [], workshops: [], jobs: [], templates: [
@@ -25,13 +25,24 @@ it("offers compatible existing templates and a direct-template creation path", (
   expect((screen.getByLabelText("Reminder type") as HTMLSelectElement).value).toBe("direct");
 });
 
-it("requires an explicit action before applying valid imported numbers", async () => {
+it("previews and excludes invalid and duplicate numbers before applying the valid list", async () => {
   const { container } = render(createElement(SmsPage));
   fireEvent.change(screen.getByLabelText("Reminder type"), { target: { value: "direct" } });
-  const file = new File(["Mobile\n0771234567\nbad-number\n"], "phones.csv", { type: "text/csv" });
+  const file = new File(["Mobile\n0771234567\n+94771234567\nbad-number\n0712345678\n"], "phones.csv", { type: "text/csv" });
   fireEvent.change(screen.getByLabelText("Upload phone numbers (CSV or Excel)"), { target: { files: [file] } });
-  await screen.findByText(/1 valid unique numbers · 0 duplicate rows · 1 invalid or missing/);
+  await screen.findByText(/2 valid unique numbers · 1 duplicate rows · 1 invalid or missing/);
+  expect(screen.getByText("2 rows excluded from the recipient list (1 invalid or missing, 1 duplicates).")).toBeTruthy();
+  const preview = screen.getByRole("table", { name: "Imported phone number preview" });
+  const valid = within(preview).getByText("0771234567").closest("tr")!;
+  const duplicate = within(preview).getByText("+94771234567").closest("tr")!;
+  const invalid = within(preview).getByText("bad-number").closest("tr")!;
+  expect(valid.className).toContain("bg-green-50");
+  expect(within(valid).getByText("Valid — included")).toBeTruthy();
+  expect(duplicate.className).toContain("bg-red-50");
+  expect(within(duplicate).getByText("Duplicate — excluded")).toBeTruthy();
+  expect(invalid.className).toContain("bg-red-50");
+  expect(within(invalid).getByText("Invalid — excluded")).toBeTruthy();
   expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Use 1 valid numbers (replaces current list)" }));
-  expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("94771234567");
+  fireEvent.click(screen.getByRole("button", { name: "Use 2 valid numbers (replaces current list)" }));
+  expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("94771234567\n94712345678");
 });
