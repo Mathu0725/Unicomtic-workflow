@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { PATCH as patchForm } from "../../src/app/api/admin/forms/[id]/route";
-import { POST as createForm } from "../../src/app/api/admin/forms/route";
+import { GET as listForms, POST as createForm } from "../../src/app/api/admin/forms/route";
+import { GET as followShortLink } from "../../src/app/s/[code]/route";
+import { shortFormCode } from "../../src/lib/forms/short-link";
 import { GET as readForm, POST as submitForm } from "../../src/app/api/forms/[slug]/route";
 import { POST as webhook } from "../../src/app/api/forms/[slug]/google-webhook/route";
 import { POST as upload } from "../../src/app/api/forms/[slug]/uploads/route";
@@ -43,6 +45,18 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); });
+
+it("shows administrators stable same-site short links that follow a form rename", async () => {
+  expect((await listForms(request("/api/admin/forms", undefined, undefined, "GET"), undefined)).status).toBe(401);
+  expect((await listForms(request("/api/admin/forms", undefined, "examiner", "GET"), undefined)).status).toBe(403);
+  const response = await listForms(request("/api/admin/forms", undefined, "admin", "GET"), undefined);
+  const data = await response.json(), code = shortFormCode(formId);
+  expect(data.shortLinks[formId]).toBe(`/s/${code}`);
+  expect((await rename("renamed-registration-form")).status).toBe(200);
+  const redirect = await followShortLink(request(`/s/${code}`, undefined, undefined, "GET"), { params: { code } });
+  expect(redirect.status).toBe(307);
+  expect(redirect.headers.get("location")).toBe("/form/renamed-registration-form");
+});
 
 it.each([undefined, "examiner", "entrance_staff"])("requires administrator access to rename a form (%s)", async role => {
   const form = await currentForm();

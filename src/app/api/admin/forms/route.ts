@@ -10,13 +10,18 @@ import {
 } from "@/lib/validations/forms";
 import { audit } from "@/lib/admissions/service";
 import { uniqueFormSlug } from "@/lib/forms/public-links";
+import { shortFormCode } from "@/lib/forms/short-link";
 export const dynamic = "force-dynamic";
 export const GET = route(
   async () => {
     const db = getDb();
+    const shortCodes = db.customForms.map(form => ({ id: form.id, code: shortFormCode(form.id) }));
+    const counts = new Map<string, number>();
+    for (const { code } of shortCodes) counts.set(code, (counts.get(code) || 0) + 1);
     return NextResponse.json({
       success: true,
       forms: db.customForms,
+      shortLinks: Object.fromEntries(shortCodes.filter(({ code }) => counts.get(code) === 1).map(({ id, code }) => [id, `/s/${code}`])),
       intakes: db.campaigns,
       total: db.customForms.length,
     });
@@ -205,4 +210,3 @@ export const POST = route(async (req) => {
       "Form created. Open Builder to configure questions and workshop choices.",
   });
 }, true);
-

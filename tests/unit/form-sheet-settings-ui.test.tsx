@@ -18,7 +18,7 @@ const reply = (data: unknown) => ({ json: async () => data });
 beforeEach(() => {
   request.mockReset(); picker.mockReset();
   request.mockImplementation(async (url: string, options?: RequestInit) => {
-    if (url === "/api/admin/forms" && !options?.method) return reply({ forms: [form], intakes: [] });
+    if (url === "/api/admin/forms" && !options?.method) return reply({ forms: [form], intakes: [], shortLinks: { "form-1": "/s/abcdefghij" } });
     if (url === "/api/admin/integrations") return reply({ google: { email: "staff@example.test", driveAccess: true } });
     if (url.endsWith("/sheets")) {
       const body = JSON.parse(String(options?.body));
@@ -31,6 +31,23 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); });
+
+it("shows a form's short URL and copies the complete same-origin link", async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    render(<AdminFormsPage />);
+    const input = await screen.findByLabelText("Short link") as HTMLInputElement;
+    expect(input.value).toBe(`${window.location.origin}/s/abcdefghij`);
+    fireEvent.click(screen.getByRole("button", { name: "Copy short link for Registration" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/s/abcdefghij`));
+    expect(screen.getByLabelText("Open short link for Registration").getAttribute("href")).toBe("/s/abcdefghij");
+  } finally {
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
 
 async function openSettings() {
   render(<AdminFormsPage />);
@@ -87,4 +104,3 @@ it("enables clean question-only exports independently for each form", async () =
   const call = request.mock.calls.find(([url, options]) => url === "/api/admin/forms/form-1" && options?.method === "PATCH");
   expect(JSON.parse(String(call?.[1].body)).google_sheets_config.clean_export).toBe(true);
 });
-

@@ -49,6 +49,9 @@ export default function AdminFormsPage() {
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [accessUpdatingId, setAccessUpdatingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedShortId, setCopiedShortId] = useState<string | null>(null);
+  const [shortLinks, setShortLinks] = useState<Record<string, string>>({});
+  const [publicOrigin, setPublicOrigin] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState("registration");
@@ -97,6 +100,7 @@ export default function AdminFormsPage() {
       if (data.forms) {
         setForms(data.forms);
       }
+      setShortLinks(data.shortLinks || {});
       if (data.intakes) {
         setIntakes(data.intakes);
         setNewCampaignId((current) => current || data.intakes.find((item: Intake) => item.is_active)?.id || "");
@@ -109,6 +113,7 @@ export default function AdminFormsPage() {
   };
 
   useEffect(() => {
+    setPublicOrigin(window.location.origin);
     fetchForms();
   }, []);
 
@@ -557,6 +562,10 @@ export default function AdminFormsPage() {
     const publicUrl = `${origin}/form/${slug}`;
     try { await navigator.clipboard.writeText(publicUrl); setCopiedId(id); setTimeout(() => setCopiedId(null), 2500); } catch { setPageError("Could not copy this link. Select and copy the displayed URL manually."); }
   };
+  const copyShortLink = async (path: string, id: string) => {
+    try { await navigator.clipboard.writeText(`${window.location.origin}${path}`); setCopiedShortId(id); setTimeout(() => setCopiedShortId(null), 2500); }
+    catch { setPageError("Could not copy the short link. Select and copy the displayed URL manually."); }
+  };
 
   const activeIntakes = intakes.filter((intake) => intake.is_active);
   const sheetDestinationChanged = sheetModalForm && (
@@ -747,7 +756,7 @@ export default function AdminFormsPage() {
                   )}
 
                   {/* Public Link Pill */}
-                  <div className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs mb-4">
+                  <div className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs mb-2">
                     <span className="font-mono text-slate-600 truncate flex-1">
                       /form/{form.slug}
                     </span>
@@ -775,6 +784,15 @@ export default function AdminFormsPage() {
                       <ExternalLink className="w-4 h-4" />
                     </Link>
                   </div>
+
+                  {shortLinks[form.id] ? <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 p-2.5 text-xs">
+                    <label className="block font-semibold text-blue-900" htmlFor={`short-link-${form.id}`}>Short link</label>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input id={`short-link-${form.id}`} readOnly value={`${publicOrigin}${shortLinks[form.id]}`} onFocus={event => event.currentTarget.select()} className="min-w-0 flex-1 rounded border border-blue-100 bg-white px-2 py-1 font-mono text-slate-700" />
+                      <button type="button" onClick={() => copyShortLink(shortLinks[form.id], form.id)} aria-label={`Copy short link for ${form.title}`} className="flex items-center gap-1 rounded border border-blue-200 bg-white px-2 py-1 font-semibold text-blue-800 hover:bg-blue-100">{copiedShortId === form.id ? <><Check className="h-3.5 w-3.5" /> Copied!</> : <><Copy className="h-3.5 w-3.5" /> Copy short link</>}</button>
+                      <Link href={shortLinks[form.id]} target="_blank" className="p-1 text-blue-700" aria-label={`Open short link for ${form.title}`}><ExternalLink className="h-4 w-4" /></Link>
+                    </div>
+                  </div> : <p className="mb-4 text-xs text-slate-500">Short link unavailable. Refresh this page or use the existing form link.</p>}
 
                   <FormQrDownload key={`${form.id}:${form.slug}`} slug={form.slug} title={form.title} active={form.is_active} />
 
