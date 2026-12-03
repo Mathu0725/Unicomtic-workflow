@@ -75,6 +75,18 @@ export const POST = route(async req => {
     audit(db, user, "SMS_TEMPLATE_SAVED", { templateId: saved.id, kind: saved.kind, active: saved.active });
     return NextResponse.json({ success: true, message: "Template saved.", template: saved });
   }
+  if (raw.action === "delete_template") {
+    const input = z.object({ id: z.string().min(1).max(128), updatedAt: z.string().min(1).max(100) }).parse(raw);
+    const index = state.templates.findIndex(t => t.id === input.id), template = state.templates[index];
+    if (!template) throw new RequestError("Template no longer exists.", 404);
+    if (template.updatedAt !== input.updatedAt) throw new RequestError("Template changed. Reload and review before deleting.", 409);
+    if (state.settings.autoWorkshop && state.settings.autoTemplateId === template.id) throw new RequestError("This template is used by automatic workshop reminders. Choose another template in Settings first.", 409);
+    if (state.settings.autoTemplateId === template.id) state.settings.autoTemplateId = "";
+    state.templates.splice(index, 1);
+    if (template.id.startsWith("starter-")) state.deletedDefaultTemplateIds = [...new Set([...(state.deletedDefaultTemplateIds || []), template.id])];
+    audit(db, user, "SMS_TEMPLATE_DELETED", { templateId: template.id });
+    return NextResponse.json({ success: true, message: "Template deleted. Previously queued messages are unchanged." });
+  }
   if (raw.action === "resolve") {
     const input = z.object({ id: z.string().uuid(), outcome: z.enum(["accepted", "failed"]) }).parse(raw);
     const job = state.jobs.find(j => j.id === input.id);
@@ -88,7 +100,7 @@ export const POST = route(async req => {
     const input = selection.parse(raw), expiresAt = raw.action === "preview" ? Date.now() + 10 * 60000 : input.expiresAt || 0;
     if (expiresAt < Date.now() || expiresAt > Date.now() + 10 * 60000) throw new RequestError("Preview expired. Review again.", 409);
     const plan = prepared(db, input, expiresAt), token = previewToken(plan.signed);
-    if (raw.action === "preview") return NextResponse.json({ success: true, expiresAt, token, units: plan.units, sender: state.settings.sender, rows: plan.rows.map(r => ({ id: r.candidate.id, name: r.candidate.values.name || "Direct number", phone: r.candidate.phone, body: r.body, encoding: r.encoding, segments: r.segments })) });
+    if (raw.action === "preview") return NextResponse.json({ success: true, expiresAt, token, units: plan.units, sender: state.settings.sender, rows: plan.rows.map(r => ({ id: r.candidate.id, name: r.candidate.values.name || "Direct number", phone: r.candidate.phone, body: r.body, encoding: r.encoding, length: r.length, remaining: r.remaining, segments: r.segments })) });
     if (!input.token || !safeEqual(input.token, token)) throw new RequestError("Recipients, message or sender changed. Preview again.", 409);
     if (raw.action === "test") {
       const phone = normalizeSmsPhone(z.string().trim().min(1).max(32).parse(raw.testPhone));

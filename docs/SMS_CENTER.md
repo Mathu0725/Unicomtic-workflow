@@ -12,6 +12,10 @@ SMS Center is available to admin and super-admin users under Communications. It 
 
 Provider acceptance is not proof of handset delivery. Timeouts and other ambiguous responses are marked uncertain; check Text.lk before resolving the status in History. Only mark a message not accepted after confirming that with the provider; it may then be selected for a new campaign. The app does not currently retrieve delivery receipts. History contains the most recent 250 jobs; phone numbers are masked there.
 
+Templates can be deleted after confirmation. An active automatic workshop reminder template must first be replaced in Settings. Deletion does not cancel messages already queued and does not remove delivery history.
+
+Application and workshop booking placeholders use a shorter same-domain `/s/` form link where that is shorter than the existing link. The short code is based on the form's stable ID and redirects to its current slug; existing form links remain valid. The short link does not bypass the form's existing access checks. When no single available form can be identified, no link is generated and preview requests using that variable are rejected.
+
 ## Workshop automation
 
 Create an active `Workshop tomorrow` template using workshop variables, select it in Settings, select the workshops to enable, set a Sri Lanka local send time and enable automation. Only confirmed bookings created by the scheduled time are eligible. Late bookings should be reviewed and sent manually. Changes or cancellations before dispatch cause a queued reminder to be skipped when its content or eligibility no longer matches. Each scheduled booking gets at most one automatic queue record per day, including skipped jobs that require review.
@@ -21,6 +25,8 @@ The worker must be invoked regularly; it sends after the configured time when it
 ## Cost and limits
 
 The preview uses a GSM-7 / Unicode segment estimate; the provider's actual encoding and billing are authoritative. The configured unit cap limits estimated queued units and checks attempted units before sending; it is not a guarantee of the provider's actual bill. A message is limited to six estimated segments, and a manual campaign to 500 distinct numbers. Daily boundaries follow Asia/Colombo.
+
+The template editor counts placeholders literally, so its estimate can differ from the final personalized message. Review the character units, remaining units and segment count for each actual recipient in the preview. GSM-7 allows 160 units in a single part and 153 per part in multipart messages; Unicode allows 70 and 67 respectively. Extended GSM symbols and supplementary Unicode characters can use two units, and a character cannot be split across parts.
 
 Application pending, invitation sent without any confirmed workshop booking, confirmed workshop bookings, marked absence, unmarked attendance after a workshop, tomorrow's confirmed bookings, and direct numbers are supported. The unbooked list requires a sent, candidate-linked email with the workshop invitation template. Unlinked, custom or historical invitations without reliable metadata cannot be established and are omitted. An acceptance does not mean the candidate read the invitation.
 

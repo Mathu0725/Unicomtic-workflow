@@ -3,10 +3,13 @@ import type { DatabaseStore } from "../data/store";
 import { reminderCohorts } from "../reminders/eligibility";
 import { emailCandidateResolver } from "../email/candidates";
 import { formAvailabilityProblem } from "../forms/field-rules";
+import { formForShortCode, shortFormCode } from "../forms/short-link";
 import { workshopValues } from "../workshops/confirmation";
 import { appSecret } from "../security/secrets";
 import { RequestError } from "../http";
 import type { SmsKind, SmsState, SmsJob } from "./types";
+import { smsSegments } from "./segments";
+export { smsSegments } from "./segments";
 
 export const smsKinds = ["application_pending", "workshop_unbooked", "workshop_booked", "attendance_pending", "workshop_missed", "workshop_tomorrow", "direct"] as const;
 export const variables = ["name", "reference", "intake", "application_link", "workshop_booking_link", "workshop_name", "workshop_date", "workshop_time", "venue", "address", "maps_link"] as const;
@@ -26,19 +29,12 @@ export function smsState(db: DatabaseStore): SmsState {
     { id: "starter-booked", name: "Workshop booking reminder", kind: "workshop_booked", body: "Hi {{name}}, your {{workshop_name}} is on {{workshop_date}} at {{workshop_time}}, {{venue}}. - Unicom TIC", active: true, updatedAt },
     { id: "starter-attendance-review", name: "Workshop attendance follow-up", kind: "attendance_pending", body: "Hi {{name}}, please contact Unicom TIC about {{workshop_name}} on {{workshop_date}}.", active: true, updatedAt },
   ];
-  for (const template of additional) if (!state.templates.some(t => t.id === template.id)) state.templates.push(template);
+  for (const template of additional) if (!state.deletedDefaultTemplateIds?.includes(template.id) && !state.templates.some(t => t.id === template.id)) state.templates.push(template);
   return state;
 }
 export function normalizeSmsPhone(value: string) {
   const n = value.replace(/[\s()\-]/g, "").replace(/^(?:\+94|0094|94)/, "0");
   return /^07\d{8}$/.test(n) ? `94${n.slice(1)}` : "";
-}
-const gsm = new Set(Array.from("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"));
-const gsmExt = new Set(Array.from("^{}\\[~]|€\f"));
-export function smsSegments(value: string) {
-  const chars = Array.from(value), unicode = chars.some(ch => !gsm.has(ch) && !gsmExt.has(ch));
-  const length = unicode ? value.length : chars.reduce((n, ch) => n + (gsmExt.has(ch) ? 2 : 1), 0);
-  return { encoding: unicode ? "Unicode" : "GSM-7", length, segments: length <= (unicode ? 70 : 160) ? 1 : Math.ceil(length / (unicode ? 67 : 153)) };
 }
 export function validateBody(body: string) {
   if (!body.trim() || body.length > 1000) throw new RequestError("Message must contain 1–1000 characters.");
@@ -54,7 +50,7 @@ function link(db: DatabaseStore, campaignId: string, type: "application" | "work
   const forms = db.customForms.filter(f => f.type === type && f.campaign_id === campaignId && !formAvailabilityProblem(f) && (type !== "application" || f.application_mode === "open"));
   if (forms.length !== 1) return "";
   const base = process.env.NEXT_PUBLIC_APP_URL || "";
-  try { const url = new URL(base); if (!["https:", ...(process.env.NODE_ENV === "production" ? [] : ["http:"])].includes(url.protocol) || url.username || url.password) return ""; return new URL(`/form/${encodeURIComponent(forms[0].slug)}`, url).href; } catch { return ""; }
+  try { const url = new URL(base); if (!["https:", ...(process.env.NODE_ENV === "production" ? [] : ["http:"])].includes(url.protocol) || url.username || url.password) return ""; const form = forms[0], code = shortFormCode(form.id), long = new URL(`/form/${encodeURIComponent(form.slug)}`, url).href, short = new URL(`/s/${code}`, url).href; return formForShortCode(db.customForms, code)?.id === form.id && short.length < long.length ? short : long; } catch { return ""; }
 }
 export type SmsCandidate = { id: string; kind: SmsKind; registrationId: string; studentId: string; campaignId: string; bookingId?: string; workshopId?: string; workshopStart?: string; phone: string; district: string; registeredAt: string; values: Record<string, string> };
 export function smsCandidates(db: DatabaseStore, kind: SmsKind, now = Date.now()): SmsCandidate[] {

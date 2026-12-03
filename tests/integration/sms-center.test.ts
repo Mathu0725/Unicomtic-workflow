@@ -8,6 +8,8 @@ import { transaction, readDatabase } from "../../src/lib/data/repository";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
 import { smsCandidates, smsSegments, smsState } from "../../src/lib/sms/core";
 import { runSmsQueue, smsTickRequired } from "../../src/lib/sms/worker";
+import { GET as shortLinkGet } from "../../src/app/s/[code]/route";
+import { shortFormCode } from "../../src/lib/forms/short-link";
 let dir: string;
 function request(body?: unknown, role = "admin", key?: string) {
   return new NextRequest("http://localhost/api/admin/sms", { method: body ? "POST" : "GET", headers: { cookie: `${SESSION_COOKIE}=${signSession({ email: "admin@example.com", name: "Admin", role })}`, ...(body ? { "content-type": "application/json" } : {}), ...(key ? { "idempotency-key": key } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -28,6 +30,46 @@ it("protects recipient data and counts GSM extension and Unicode segments", asyn
   expect(smsSegments("a".repeat(160)).segments).toBe(1);
   expect(smsSegments("^".repeat(81)).segments).toBe(2);
   expect(smsSegments("அ".repeat(71)).segments).toBe(2);
+  expect(smsSegments("")).toMatchObject({ segments: 0, remaining: 160 });
+  expect(smsSegments("a".repeat(161))).toMatchObject({ encoding: "GSM-7", length: 161, segments: 2, remaining: 145 });
+  expect(smsSegments("அ".repeat(71))).toMatchObject({ encoding: "Unicode", length: 71, segments: 2, remaining: 63 });
+  expect(smsSegments("😀")).toMatchObject({ encoding: "Unicode", length: 2, segments: 1 });
+  expect(smsSegments("a".repeat(152) + "^" + "a".repeat(152)).segments).toBe(3);
+});
+it("deletes templates safely without restoring built-ins or affecting queued history", async () => {
+  const template = smsState(await readDatabase()).templates.find(t => t.id === "starter-booked")!;
+  const del = { action: "delete_template", id: template.id, updatedAt: template.updatedAt };
+  expect((await POST(request(del, "examiner"), undefined)).status).toBe(403);
+  expect((await POST(request({ ...del, updatedAt: "stale" }), undefined)).status).toBe(409);
+  await transaction(db => { smsState(db).jobs.push({ id: "past", campaignId: "past", kind: "direct", candidateId: "direct:94771234567", phone: "94771234567", body: "old", templateBody: "old", sender: "UnicomTIC", segments: 1, createdAt: new Date().toISOString(), status: "accepted" }); });
+  expect((await POST(request(del), undefined)).status).toBe(200);
+  const state = smsState(await readDatabase());
+  expect(state.templates.some(t => t.id === template.id)).toBe(false);
+  expect(state.jobs.find(j => j.id === "past")?.body).toBe("old");
+  expect((await POST(request(del), undefined)).status).toBe(404);
+});
+it("prevents deletion of the active automatic workshop reminder template", async () => {
+  const template = smsState(await readDatabase()).templates.find(t => t.id === "starter-tomorrow")!;
+  await transaction(db => Object.assign(smsState(db).settings, { autoWorkshop: true, autoTemplateId: template.id }));
+  expect((await POST(request({ action: "delete_template", id: template.id, updatedAt: template.updatedAt }), undefined)).status).toBe(409);
+  expect(smsState(await readDatabase()).templates.some(t => t.id === template.id)).toBe(true);
+});
+it("uses a short same-site SMS form link that survives a slug change", async () => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://uticx.com");
+  await transaction(db => {
+    db.customForms = [{ id: "stable-form-id", slug: "a-long-application-form-name", type: "application", application_mode: "open", campaign_id: db.campaigns[0].id, is_active: true, submissions_count: 0 } as any];
+  });
+  const code = shortFormCode("stable-form-id");
+  const candidate = smsCandidates(await readDatabase(), "application_pending")[0];
+  expect(candidate.values.application_link).toBe(`https://uticx.com/s/${code}`);
+  const req = new NextRequest(`https://uticx.com/s/${code}`);
+  let response = await shortLinkGet(req, { params: { code } });
+  expect(response.status).toBe(307);
+  expect(response.headers.get("location")).toBe("/form/a-long-application-form-name");
+  await transaction(db => { db.customForms[0].slug = "another-long-application-name"; });
+  response = await shortLinkGet(req, { params: { code } });
+  expect(response.headers.get("location")).toBe("/form/another-long-application-name");
+  expect((await shortLinkGet(new NextRequest("https://uticx.com/s/invalid"), { params: { code: "invalid" } })).status).toBe(404);
 });
 it("explains separately whether the Text.lk token or sender ID is missing", async () => {
   const input = { action: "preview", kind: "application_pending", ids: ["application_pending:r"], numbers: "", templateId: "template" };
