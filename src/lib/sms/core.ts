@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { DatabaseStore } from "../data/store";
 import { reminderCohorts } from "../reminders/eligibility";
 import { emailCandidateResolver } from "../email/candidates";
@@ -41,8 +41,13 @@ export function validateBody(body: string) {
 }
 const day = (ms: number) => new Date(ms + 19800000).toISOString().slice(0, 10);
 export const sriLankaDay = day;
+export const smsRetentionMs = 90 * 86400000;
+/** Keep only a one-way marker so deleting history cannot re-enable one-off automations. */
+export function autoCompletionKey(campaignId: string) { return createHash("sha256").update(`sms-automation-v1:${campaignId}`).digest("hex"); }
+export function isOneOffAutomaticCampaign(campaignId: string) { return /^(?:auto-application|auto-booked|auto-absent):/.test(campaignId); }
+export function autoCampaignExists(state: SmsState, campaignId: string) { return state.jobs.some(j => j.campaignId === campaignId) || (state.autoCompletionKeys || []).includes(autoCompletionKey(campaignId)); }
 export function unitsReservedToday(state: SmsState, now = Date.now()) {
-  return state.jobs.filter(j => !["failed", "skipped"].includes(j.status) && day(Date.parse(j.attemptedAt || j.createdAt)) === day(now)).reduce((n, j) => n + j.segments, 0);
+  return state.jobs.filter(j => !["failed", "skipped", "cancelled", "expired"].includes(j.status) && day(Date.parse(j.attemptedAt || j.scheduledAt || j.createdAt)) === day(now)).reduce((n, j) => n + j.segments, 0);
 }
 function link(db: DatabaseStore, campaignId: string, type: "application" | "workshop_rsvp") {
   const forms = db.customForms.filter(f => f.type === type && f.campaign_id === campaignId && !formAvailabilityProblem(f) && (type !== "application" || f.application_mode === "open"));
@@ -87,13 +92,27 @@ export function available(db: DatabaseStore, candidate: SmsCandidate, now = Date
   const existing = smsState(db).jobs.some(j => j.candidateId === candidate.id && (["queued", "sending", "uncertain"].includes(j.status) || j.status === "accepted" && now - Date.parse(j.completedAt || j.createdAt) < 86400000));
   return existing ? "Already queued or contacted within 24 hours" : "";
 }
+/** An advisory across reminder types; test SMS are deliberately excluded. */
+export function recentPhoneContact(state: SmsState, phone: string, now = Date.now()) {
+  const windowMs = (state.settings.duplicateHours ?? 24) * 3600000;
+  if (!windowMs) return false;
+  return state.jobs.some(j => !j.isTest && j.phone === phone && ["queued", "sending", "accepted", "uncertain"].includes(j.status) && now - Date.parse(j.attemptedAt || j.createdAt) < windowMs);
+}
+export function smsExpiry(job: Pick<SmsJob, "createdAt" | "expiresAt" | "kind">) {
+  if (job.expiresAt) return Date.parse(job.expiresAt);
+  const created = Date.parse(job.createdAt);
+  // Legacy queued jobs also expire; workshop-tomorrow messages must leave on the reminder day.
+  return job.kind === "workshop_tomorrow" ? Math.min(created + 86400000, Date.parse(`${day(created)}T00:00:00+05:30`) + 86400000) : created + 86400000;
+}
 export function previewToken(value: unknown) { return createHmac("sha256", appSecret()).update(JSON.stringify(value)).digest("hex"); }
-export function queueSms(db: DatabaseStore, candidate: SmsCandidate, body: string, campaignId: string, now = Date.now()): SmsJob {
+export function queueSms(db: DatabaseStore, candidate: SmsCandidate, body: string, campaignId: string, now = Date.now(), scheduledAt?: number): SmsJob {
   const state = smsState(db), text = renderSms(body, candidate), segments = smsSegments(text).segments;
   if (segments > 6) throw new RequestError("A message exceeds the 6 segment limit.");
-  const used = unitsReservedToday(state, now);
+  const used = unitsReservedToday(state, scheduledAt || now);
   if (used + segments > state.settings.dailyLimit) throw new RequestError("The daily SMS unit limit would be exceeded.");
-  const job: SmsJob = { id: randomUUID(), campaignId, kind: candidate.kind, candidateId: candidate.id, phone: candidate.phone, body: text, templateBody: body, contextHash: previewToken(candidate.values), sender: state.settings.sender, segments, createdAt: new Date(now).toISOString(), status: "queued" };
+  const createdAt = new Date(now).toISOString();
+  const scheduled = scheduledAt ? new Date(scheduledAt).toISOString() : undefined;
+  const job: SmsJob = { id: randomUUID(), campaignId, kind: candidate.kind, candidateId: candidate.id, studentId: candidate.studentId || undefined, registrationId: candidate.registrationId || undefined, phone: candidate.phone, body: text, templateBody: body, contextHash: previewToken(candidate.values), sender: state.settings.sender, segments, createdAt, scheduledAt: scheduled, expiresAt: new Date(smsExpiry({ createdAt: scheduled || createdAt, kind: candidate.kind })).toISOString(), status: "queued" };
   state.jobs.push(job); return job;
 }
 /** Queue the exact previewed content as an independent test, without marking a candidate contacted. */
@@ -102,6 +121,6 @@ export function queueTestSms(db: DatabaseStore, phone: string, text: string, now
   if (!phone || !text || segments > 6) throw new RequestError("Review the test number and message.");
   if (unitsReservedToday(state, now) + segments > state.settings.dailyLimit) throw new RequestError("The daily SMS unit limit would be exceeded by the test.");
   const id = randomUUID();
-  const job: SmsJob = { id, campaignId: `test:${id}`, kind: "direct", candidateId: `test:${id}`, phone, body: text, templateBody: text, sender: state.settings.sender, segments, createdAt: new Date(now).toISOString(), status: "queued", isTest: true };
+  const job: SmsJob = { id, campaignId: `test:${id}`, kind: "direct", candidateId: `test:${id}`, phone, body: text, templateBody: text, sender: state.settings.sender, segments, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 86400000).toISOString(), status: "queued", isTest: true };
   state.jobs.push(job); return job;
 }
