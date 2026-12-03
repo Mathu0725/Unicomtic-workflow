@@ -28,6 +28,15 @@ Templates can be labelled Tamil or English; staff explicitly choose the intended
 
 For Direct numbers, import a CSV, XLSX or XLS file locally in the browser (first worksheet only, maximum 2 MB and 2,000 rows). Choose the phone column, review invalid, duplicate and restored-leading-zero counts, and explicitly apply the valid numbers to the editable recipient list. A campaign accepts at most 500 distinct numbers; larger lists need separate files or campaigns. Formula cells are rejected. Uploading does not queue SMS. Direct numbers are not matched to candidate records, so use an active shared template without personal, form or workshop variables; a shared template from another reminder type can also be selected.
 
+
+## Shared Google Sheet for direct numbers
+
+Connect the intended Google account in Google Integrations first. In SMS Center, choose Direct numbers and upload a file. A super admin can create the shared **SMS Center Valid Numbers** spreadsheet once; its `SMS Numbers` tab is dedicated to these numbers. After reviewing the preview, an admin or super admin can press **Save valid numbers to Google Sheet**. This is separate from applying numbers to a campaign or sending an SMS. The Sheet can accept all valid numbers from one upload, even if the upload exceeds the 500-recipient campaign limit.
+
+The server validates mobile-number format again and checks the sheet before appending. It reports how many numbers were added and how many were already present; repeated numbers in the file are excluded in the preview. Format validation does not establish that a number is active or that its owner consented to contact. Keep `Phone number` in A1 and avoid direct edits while a save is running. The app serializes its own saves, but cannot prevent concurrent edits by people or other applications in Google Sheets. If a save is unconfirmed, check the sheet, wait two minutes and retry the same preview. If sheet creation is unconfirmed, check Google Drive first; a super admin can recover the created sheet by URL or reset creation after confirming there is no sheet.
+
+The spreadsheet belongs to the connected Google account and is subject to its sharing and retention settings. It is not included in the automatic 90-day SMS history cleanup. Restrict Google Drive sharing and delete numbers there when they are no longer needed.
+
 Application and workshop booking placeholders use a shorter same-domain `/s/` form link where that is shorter than the existing link. The short code is based on the form's stable ID and redirects to its current slug; existing form links remain valid. The short link does not bypass the form's existing access checks. When no single available form can be identified, no link is generated and preview requests using that variable are rejected.
 
 ## Workshop automation
@@ -52,4 +61,4 @@ Application pending, invitation sent without any confirmed workshop booking, con
 
 For a workshop-related list, choose a workshop to see confirmed seat usage and its Google Sheet sync summary. To connect a sheet, open that workshop's settings, select a dedicated spreadsheet tab and enable sync. The tab name can be set to the workshop's name; distinct workshops require distinct tabs. Existing connections are not changed automatically. "Select all eligible filtered" selects at most 500 matching rows; changing filters clears the selection. Review the selected count and message preview before sending. An unmarked attendance record is not treated as an absence.
 
-Interview, exam and result reminder cohorts, delivery receipts, and automatic application reminders are not included yet. The email status filter is the latest associated email job status, not evidence the student read the email.
+Interview, exam and result reminder cohorts and delivery receipts are not included yet. The email status filter is the latest associated email job status, not evidence the student read the email.

@@ -28,6 +28,7 @@ export default function SmsPage() {
   const [schedule, setSchedule] = useState("");
   const [contactTable, setContactTable] = useState<ContactTable | null>(null), [phoneColumn, setPhoneColumn] = useState(""), [hasHeader, setHasHeader] = useState(true), [importBusy, setImportBusy] = useState(false);
   const importVersion = useRef(0);
+  const [sheetBusy, setSheetBusy] = useState(false), [recoverySheet, setRecoverySheet] = useState("");
   const [campaign, setCampaign] = useState(""), [district, setDistrict] = useState(""), [search, setSearch] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState(""), [email, setEmail] = useState(""), [sms, setSms] = useState("");
   const [workshop, setWorkshop] = useState(""), [workshopFrom, setWorkshopFrom] = useState(""), [workshopTo, setWorkshopTo] = useState("");
   const [draft, setDraft] = useState<{ id?: string; name: string; kind: Kind; body: string; language?: "unspecified" | "ta" | "en"; active: boolean; updatedAt?: string }>({ name: "", kind: "application_pending", body: "", active: true });
@@ -59,6 +60,12 @@ export default function SmsPage() {
     finally { if (version === importVersion.current) setImportBusy(false); }
   };
   const run = async (body: any) => { setBusy(true); setError(""); setMessage(""); setFieldErrors({}); try { const result = await api("/api/admin/sms", body); setMessage(result.message || ""); await reload(); return result; } catch (e: any) { setFieldErrors(e.fields || {}); setError(e.message); } finally { setBusy(false); } };
+  const runSheet = async (body: object) => {
+    setSheetBusy(true); setError(""); setMessage("");
+    try { const result = await api("/api/admin/sms/numbers-sheet", body); setMessage(result.message || ""); }
+    catch (e: any) { setError(e.message); }
+    finally { await reload(); setSheetBusy(false); }
+  };
   const settingsField = (name: string) => ({ "aria-invalid": !!fieldErrors[name], "aria-describedby": fieldErrors[name] ? `sms-${name}-error` : undefined });
   const settingsError = (name: string) => fieldErrors[name]?.length ? <span id={`sms-${name}-error`} className="mt-1 block text-xs font-medium text-red-700">{fieldErrors[name].join(" ")}</span> : null;
   const settingsInput = `${inputClass} mt-1 aria-[invalid=true]:border-red-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-red-100`;
@@ -102,6 +109,18 @@ export default function SmsPage() {
                     <td className="p-2">{item.row}</td><td className="break-all p-2">{item.value}</td><td className="p-2 font-semibold">{item.status === "valid" ? "Valid — included" : item.status === "duplicate" ? "Duplicate — excluded" : "Invalid — excluded"}</td>
                   </tr>)}</tbody>
                 </table>
+              </div>
+              <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                <h3 className="font-bold">Save valid numbers to Google Sheet</h3>
+                <p className="text-xs text-slate-700">Only the green, valid unique numbers are saved after you press Save. Valid means the Sri Lankan mobile format is correct; it does not confirm the number is active. Numbers already in the sheet are skipped. Avoid editing the sheet while a save is running. The sheet is separate from SMS history and is not deleted after 90 days; manage its sharing and retention in Google Drive.</p>
+                {!data?.numbersSheet?.googleConnected && <p className="text-xs text-amber-800">Connect Google first in <a className="font-semibold underline" href="/admin/google-integrations">Google Integrations</a>.</p>}
+                {data?.numbersSheet?.id ? <>
+                  <a className="block font-semibold text-blue-700 underline" href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(data.numbersSheet.id)}/edit`} target="_blank" rel="noreferrer">Open SMS Center Valid Numbers sheet</a>
+                  <button type="button" className={buttonClass} disabled={sheetBusy || !imported.numbers.length || !data?.numbersSheet?.googleConnected} onClick={() => void runSheet({ action: "save", numbers: imported.numbers })}>Save {imported.numbers.length} valid numbers to Google Sheet</button>
+                </> : data?.numbersSheet?.creationPending ? <>
+                  <p className="text-xs text-amber-800">Sheet creation was not confirmed. Check Google Drive for “SMS Center Valid Numbers” before creating another. Wait two minutes if the previous operation is still running.</p>
+                  {data?.canManageSettings && <><label className="block text-xs font-semibold">Created sheet URL or ID<input className={`${inputClass} mt-1`} value={recoverySheet} onChange={e => setRecoverySheet(e.target.value)} /></label><div className="flex flex-wrap gap-2"><button type="button" className={buttonClass} disabled={sheetBusy || !recoverySheet.trim()} onClick={() => void runSheet({ action: "recover", sheetId: recoverySheet })}>Connect created sheet</button><button type="button" className="font-semibold text-amber-900 underline" disabled={sheetBusy} onClick={() => { if (window.confirm("Have you checked Google Drive and confirmed no sheet was created?")) void runSheet({ action: "reset_creation" }); }}>Reset creation after checking Drive</button></div></>}
+                </> : data?.canManageSettings ? <button type="button" className={buttonClass} disabled={sheetBusy || !data?.numbersSheet?.googleConnected} onClick={() => void runSheet({ action: "create" })}>Create numbers Google Sheet</button> : <p className="text-xs text-amber-800">Ask a super admin to create the shared numbers sheet.</p>}
               </div>
               {imported.numbers.length > 500 && <p className="text-xs text-red-700">More than 500 unique numbers. Split the file into separate campaigns.</p>}
               <button type="button" className="font-semibold text-blue-700 disabled:opacity-50" disabled={importBusy || !imported.numbers.length || imported.numbers.length > 500} onClick={() => { setNumbers(imported.numbers.join("\n")); clearPreview(); setMessage(`Loaded ${imported.numbers.length} unique number(s). Review the list before sending.`); }}>Use {imported.numbers.length} valid numbers (replaces current list)</button>
