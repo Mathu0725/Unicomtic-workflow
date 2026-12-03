@@ -12,6 +12,8 @@ SMS Center is available to admin and super-admin users under Communications. It 
 
 Provider acceptance is not proof of handset delivery. Timeouts and other ambiguous responses are marked uncertain; check Text.lk before resolving the status in History. Only mark a message not accepted after confirming that with the provider; it may then be selected for a new campaign. The app does not currently retrieve delivery receipts. History supports filters and pages, and CSV export of up to 5,000 matching rows; phone numbers are masked. Searching by phone requires the full number or a matching substring. Direct-number campaigns are not associated with student records.
 
+SMS job history is automatically removed 90 days after creation, including unresolved jobs, when the protected queue worker next runs. Queued and actively sending jobs are first expired or reconciled safely; they are not deleted while still in flight. A one-way campaign marker remains for one-off automatic reminders to prevent resending after the corresponding history is deleted. This policy applies to SMS jobs, not student admission records, exports already downloaded, provider records or existing backups; manage backup retention separately.
+
 ## Campaign safety and scheduling
 
 The Campaigns tab shows message counts, SMS worker activity, and pause, resume and cancel controls. Pause and cancel affect queued jobs; an already-claimed SMS may still be sent. Messages expire 24 hours after their intended send time. Workshop-tomorrow reminders expire at the end of the Sri Lanka reminder day, whichever comes first. These rules also apply to older queued messages on the first worker run after upgrading. Expiry and cancellation never recall an SMS already sent to Text.lk.

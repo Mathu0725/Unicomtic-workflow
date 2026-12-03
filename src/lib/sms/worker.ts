@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { storageMode, transaction } from "../data/repository";
 import { createAdminClient } from "../supabase/admin";
-import { available, previewToken, queueSms, recentPhoneContact, renderSms, smsCandidates, smsExpiry, smsState, sriLankaDay } from "./core";
+import { autoCampaignExists, autoCompletionKey, available, isOneOffAutomaticCampaign, previewToken, queueSms, recentPhoneContact, renderSms, smsCandidates, smsExpiry, smsRetentionMs, smsState, sriLankaDay } from "./core";
 import type { SmsState } from "./types";
 
-export function smsTickRequired(state: SmsState | null | undefined, now = Date.now()) {
+export function smsTickRequired(state: SmsState | null | undefined, now = Date.now(), dispatchEnabled = true) {
   if (!state) return false;
   if (!Array.isArray(state.jobs) || !Array.isArray(state.templates) || !state.settings) return true;
-  if (state.jobs.some(job => job.status === "sending" || job.status === "queued" && (smsExpiry(job) <= now || (!(state.pausedCampaignIds || []).includes(job.campaignId) && (!job.scheduledAt || Date.parse(job.scheduledAt) <= now) && (!state.providerRetryAt || Date.parse(state.providerRetryAt) <= now))))) return true;
+  if (state.jobs.some(job => !["queued", "sending"].includes(job.status) && Date.parse(job.createdAt) <= now - smsRetentionMs)) return true;
+  if (state.jobs.some(job => job.status === "sending" && (dispatchEnabled || Date.parse(job.leaseUntil || "") <= now) || job.status === "queued" && (smsExpiry(job) <= now || (dispatchEnabled && !(state.pausedCampaignIds || []).includes(job.campaignId) && (!job.scheduledAt || Date.parse(job.scheduledAt) <= now) && (!state.providerRetryAt || Date.parse(state.providerRetryAt) <= now))))) return true;
+  if (!dispatchEnabled) return false;
   const settings = state.settings;
   const workshopDue = Boolean(settings.autoWorkshop && settings.sender && settings.workshopIds?.length && settings.autoTemplateId &&
     state.templates.some(t => t.id === settings.autoTemplateId && t.kind === "workshop_tomorrow" && t.active) &&
@@ -27,19 +29,28 @@ export async function smsWorkerHasWork(now = Date.now()) {
   try {
     const { data, error } = await createAdminClient().from("platform_state").select("sms:data->sms").eq("id", "admissions").maybeSingle();
     if (error || !data) return true;
-    return smsTickRequired((data as unknown as { sms?: SmsState | null }).sms, now);
+    return smsTickRequired((data as unknown as { sms?: SmsState | null }).sms, now, Boolean(process.env.TEXTLK_API_TOKEN));
   } catch { return true; }
 }
 
 export async function runSmsQueue(limit = 25, now = Date.now()) {
   const token = process.env.TEXTLK_API_TOKEN;
-  if (!token) return { processed: 0 };
   const deadline = Date.now() + 10000;
   await transaction(db => {
     const state = smsState(db);
-    state.lastWorkerAt = new Date(now).toISOString();
     for (const job of state.jobs) if (job.status === "queued" && smsExpiry(job) <= now) { job.status = "expired"; job.completedAt = new Date(now).toISOString(); job.error = "Message expired before it could be sent."; }
     for (const job of state.jobs) if (job.status === "sending" && Date.parse(job.leaseUntil || "") < now) { job.status = "uncertain"; job.error = "Worker interrupted; check Text.lk before sending again."; }
+    const retainedKeys = new Set(state.autoCompletionKeys || []);
+    state.jobs = state.jobs.filter(job => {
+      const createdAt = Date.parse(job.createdAt);
+      if (["queued", "sending"].includes(job.status) || !Number.isFinite(createdAt) || createdAt > now - smsRetentionMs) return true;
+      if (isOneOffAutomaticCampaign(job.campaignId)) retainedKeys.add(autoCompletionKey(job.campaignId));
+      return false;
+    });
+    if (retainedKeys.size) state.autoCompletionKeys = [...retainedKeys];
+    if (state.pausedCampaignIds?.length) { const campaigns = new Set(state.jobs.map(job => job.campaignId)); state.pausedCampaignIds = state.pausedCampaignIds.filter(id => campaigns.has(id)); }
+    if (!token) return;
+    state.lastWorkerAt = new Date(now).toISOString();
     const settings = state.settings, template = state.templates.find(t => t.id === settings.autoTemplateId && t.kind === "workshop_tomorrow" && t.active);
     const local = new Date(now + 19800000), clock = local.toISOString().slice(11, 16);
     if (settings.autoWorkshop && settings.sender && template && clock >= settings.autoTime && state.lastAutoScanDay !== sriLankaDay(now)) {
@@ -67,7 +78,7 @@ export async function runSmsQueue(limit = 25, now = Date.now()) {
         for (const candidate of smsCandidates(db, action.kind, now)) {
           const campaignId = `${action.prefix}:${candidate.bookingId}`;
           const workshop = db.workshops.find(w => w.id === candidate.workshopId);
-          if (!candidate.workshopId || !settings.workshopIds.includes(candidate.workshopId) || action.kind === "workshop_booked" && (!workshop?.is_active || !candidate.workshopStart || Date.parse(candidate.workshopStart) <= now) || action.kind === "workshop_missed" && (!workshop || Date.parse(workshop.end_time) < now - 7 * 86400000) || state.jobs.some(j => j.campaignId === campaignId) || available(db, candidate, now) || recentPhoneContact(state, candidate.phone, now)) continue;
+          if (!candidate.workshopId || !settings.workshopIds.includes(candidate.workshopId) || action.kind === "workshop_booked" && (!workshop?.is_active || !candidate.workshopStart || Date.parse(candidate.workshopStart) <= now) || action.kind === "workshop_missed" && (!workshop || Date.parse(workshop.end_time) < now - 7 * 86400000) || autoCampaignExists(state, campaignId) || available(db, candidate, now) || recentPhoneContact(state, candidate.phone, now)) continue;
           try { queueSms(db, candidate, followupTemplate.body, campaignId, now); } catch (error) {
             state.jobs.push({ id: randomUUID(), campaignId, kind: candidate.kind, candidateId: candidate.id, studentId: candidate.studentId, registrationId: candidate.registrationId, phone: candidate.phone, sender: settings.sender, body: "", templateBody: followupTemplate.body, segments: 0, createdAt: new Date(now).toISOString(), status: "skipped", error: error instanceof Error ? error.message : "Could not prepare automatic reminder." });
           }
@@ -80,7 +91,7 @@ export async function runSmsQueue(limit = 25, now = Date.now()) {
       const cutoff = now - (settings.autoApplicationDays || 7) * 86400000;
       for (const candidate of smsCandidates(db, "application_pending", now)) {
         const campaignId = `auto-application:${candidate.registrationId}`;
-        if (!settings.autoApplicationCampaignIds.includes(candidate.campaignId) || !Number.isFinite(Date.parse(candidate.registeredAt)) || Date.parse(candidate.registeredAt) > cutoff || state.jobs.some(j => j.campaignId === campaignId) || available(db, candidate, now) || recentPhoneContact(state, candidate.phone, now)) continue;
+        if (!settings.autoApplicationCampaignIds.includes(candidate.campaignId) || !Number.isFinite(Date.parse(candidate.registeredAt)) || Date.parse(candidate.registeredAt) > cutoff || autoCampaignExists(state, campaignId) || available(db, candidate, now) || recentPhoneContact(state, candidate.phone, now)) continue;
         try { queueSms(db, candidate, applicationTemplate.body, campaignId, now); } catch (error) {
           state.jobs.push({ id: randomUUID(), campaignId, kind: candidate.kind, candidateId: candidate.id, studentId: candidate.studentId, registrationId: candidate.registrationId, phone: candidate.phone, sender: settings.sender, body: "", templateBody: applicationTemplate.body, segments: 0, createdAt: new Date(now).toISOString(), status: "skipped", error: error instanceof Error ? error.message : "Could not prepare automatic reminder." });
         }
@@ -88,6 +99,7 @@ export async function runSmsQueue(limit = 25, now = Date.now()) {
       state.lastApplicationScanDay = sriLankaDay(now);
     }
   }, { maxConflictRetries: 8 });
+  if (!token) return { processed: 0 };
   let processed = 0;
   // Leave time in the shared invocation for email and sheet processing.
   while (processed < limit && Date.now() < deadline) {

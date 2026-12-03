@@ -6,8 +6,9 @@ import { NextRequest } from "next/server";
 import { GET, POST } from "../../src/app/api/admin/sms/route";
 import { transaction, readDatabase } from "../../src/lib/data/repository";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
-import { smsCandidates, smsExpiry, smsSegments, smsState } from "../../src/lib/sms/core";
+import { autoCompletionKey, smsCandidates, smsExpiry, smsSegments, smsState } from "../../src/lib/sms/core";
 import { runSmsQueue, smsTickRequired } from "../../src/lib/sms/worker";
+import { runScheduledQueue } from "../../src/lib/jobs/scheduled-queue";
 import { GET as shortLinkGet } from "../../src/app/s/[code]/route";
 import { GET as historyGet } from "../../src/app/api/admin/sms/history/route";
 import { shortFormCode } from "../../src/lib/forms/short-link";
@@ -140,6 +141,27 @@ it("automatically queues one application reminder for selected intakes and skips
   await runSmsQueue();
   expect(fetchMock).not.toHaveBeenCalled();
   expect(smsState(await readDatabase()).jobs[0].status).toBe("skipped");
+});
+
+it("removes 90-day-old SMS history even without a provider token and preserves one-off automation deduplication", async () => {
+  const old = new Date(Date.now() - 91 * 86400000).toISOString();
+  await transaction(db => {
+    db.registrations[0].created_at = old;
+    const state = smsState(db);
+    Object.assign(state.settings, { autoApplication: true, autoApplicationDays: 7, autoApplicationTime: "00:00", autoApplicationTemplateId: "template", autoApplicationCampaignIds: [db.campaigns[0].id] });
+    state.jobs.push({ id: "old-private", campaignId: "auto-application:r", kind: "application_pending", candidateId: "application_pending:r", studentId: "s", phone: "94771234567", body: "Private history", templateBody: "Private history", sender: "UnicomTIC", segments: 1, createdAt: old, status: "accepted" });
+    state.jobs.push({ id: "new-private", campaignId: "recent", kind: "direct", candidateId: "direct:94712345678", phone: "94712345678", body: "Recent", templateBody: "Recent", sender: "UnicomTIC", segments: 1, createdAt: new Date().toISOString(), status: "accepted" });
+  });
+  const before = smsState(await readDatabase());
+  expect(smsTickRequired(before, Date.now(), false)).toBe(true);
+  vi.stubEnv("TEXTLK_API_TOKEN", ""); await runScheduledQueue();
+  let state = smsState(await readDatabase());
+  expect(state.jobs.map(j => j.id)).toEqual(["new-private"]);
+  expect(state.autoCompletionKeys).toContain(autoCompletionKey("auto-application:r"));
+  expect(JSON.stringify(state)).not.toContain("Private history");
+  vi.stubEnv("TEXTLK_API_TOKEN", "test-token"); await runSmsQueue(0);
+  state = smsState(await readDatabase());
+  expect(state.jobs.map(j => j.id)).toEqual(["new-private"]);
 });
 it("protects recipient data and counts GSM extension and Unicode segments", async () => {
   expect((await GET(request(undefined, "examiner"), undefined)).status).toBe(403);

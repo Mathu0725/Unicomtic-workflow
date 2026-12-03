@@ -14,7 +14,7 @@ export function SmsHistory({ busy, run, studentId = "", campaignId = "", clearSc
     if (result) await reload();
   };
   return <div className="space-y-3">
-    <p className="text-xs text-slate-500">Accepted means the provider accepted the request; handset delivery is not verified. Check uncertain messages with Text.lk before resolving them.</p>
+    <p className="text-xs text-slate-500">Accepted means the provider accepted the request; handset delivery is not verified. Check uncertain messages with Text.lk before resolving them. SMS history, including unresolved entries, is automatically removed after 90 days.</p>
     {(studentId || campaignId) && <p className="rounded bg-blue-50 p-2 text-sm">{studentId ? "Showing linked messages for this student. Direct-number messages are not linked to students." : "Showing messages for the selected campaign."} <button type="button" className="font-semibold text-blue-700 underline" onClick={clearScope}>Show all messages</button></p>}
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
       <label className="text-xs font-semibold">Name, number or campaign<input className={inputClass} value={search} onChange={e => update(setSearch, e.target.value)} /></label>

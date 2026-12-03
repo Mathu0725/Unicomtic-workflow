@@ -10,11 +10,9 @@ import { smsState } from "../sms/core";
 export async function runScheduledQueue() {
     const id = randomUUID(), started = Date.now();
     // SMS has its own durable queue and must run even when the email queue is idle.
-    if (process.env.TEXTLK_API_TOKEN) {
-        try { if (await smsWorkerHasWork()) await runSmsQueue(); } catch {
-            recordEvent("SMS_WORKER_FAILED", { status: 503 });
-            try { await transaction(db => { smsState(db).lastWorkerErrorAt = new Date().toISOString(); }, { maxConflictRetries: 3 }); } catch { /* The database itself may be unavailable. */ }
-        }
+    try { if (await smsWorkerHasWork()) await runSmsQueue(); } catch {
+        recordEvent("SMS_WORKER_FAILED", { status: 503 });
+        try { await transaction(db => { smsState(db).lastWorkerErrorAt = new Date().toISOString(); }, { maxConflictRetries: 3 }); } catch { /* The database itself may be unavailable. */ }
     }
     const fastPath = await tryIdleQueueWorkerTick();
     if (fastPath === "already_running") return { skipped: true, reason: "already_running", sent: 0, failed: 0, processed: 0, batches: 0 };

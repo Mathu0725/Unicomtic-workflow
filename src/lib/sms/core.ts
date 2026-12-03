@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { DatabaseStore } from "../data/store";
 import { reminderCohorts } from "../reminders/eligibility";
 import { emailCandidateResolver } from "../email/candidates";
@@ -41,6 +41,11 @@ export function validateBody(body: string) {
 }
 const day = (ms: number) => new Date(ms + 19800000).toISOString().slice(0, 10);
 export const sriLankaDay = day;
+export const smsRetentionMs = 90 * 86400000;
+/** Keep only a one-way marker so deleting history cannot re-enable one-off automations. */
+export function autoCompletionKey(campaignId: string) { return createHash("sha256").update(`sms-automation-v1:${campaignId}`).digest("hex"); }
+export function isOneOffAutomaticCampaign(campaignId: string) { return /^(?:auto-application|auto-booked|auto-absent):/.test(campaignId); }
+export function autoCampaignExists(state: SmsState, campaignId: string) { return state.jobs.some(j => j.campaignId === campaignId) || (state.autoCompletionKeys || []).includes(autoCompletionKey(campaignId)); }
 export function unitsReservedToday(state: SmsState, now = Date.now()) {
   return state.jobs.filter(j => !["failed", "skipped", "cancelled", "expired"].includes(j.status) && day(Date.parse(j.attemptedAt || j.scheduledAt || j.createdAt)) === day(now)).reduce((n, j) => n + j.segments, 0);
 }
