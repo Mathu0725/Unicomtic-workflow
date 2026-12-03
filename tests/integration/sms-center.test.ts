@@ -6,9 +6,10 @@ import { NextRequest } from "next/server";
 import { GET, POST } from "../../src/app/api/admin/sms/route";
 import { transaction, readDatabase } from "../../src/lib/data/repository";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
-import { smsCandidates, smsSegments, smsState } from "../../src/lib/sms/core";
+import { smsCandidates, smsExpiry, smsSegments, smsState } from "../../src/lib/sms/core";
 import { runSmsQueue, smsTickRequired } from "../../src/lib/sms/worker";
 import { GET as shortLinkGet } from "../../src/app/s/[code]/route";
+import { GET as historyGet } from "../../src/app/api/admin/sms/history/route";
 import { shortFormCode } from "../../src/lib/forms/short-link";
 let dir: string;
 function request(body?: unknown, role = "admin", key?: string) {
@@ -25,6 +26,121 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }); });
+
+it("pauses, resumes and cancels only queued campaign messages", async () => {
+  await transaction(db => smsState(db).templates.push({ id: "direct", name: "Direct", kind: "direct", body: "Hello", active: true, updatedAt: new Date().toISOString() }));
+  const input = { kind: "direct", ids: [], numbers: "0771234567\n0712345678", templateId: "direct" };
+  const preview = await (await POST(request({ action: "preview", ...input }), undefined)).json();
+  const queued = await (await POST(request({ action: "queue", ...input, token: preview.token, expiresAt: preview.expiresAt }), undefined)).json();
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "success" }), { status: 200 })); vi.stubGlobal("fetch", fetchMock);
+  expect((await POST(request({ action: "pause_campaign", campaignId: queued.campaignId }, "examiner"), undefined)).status).toBe(403);
+  expect((await POST(request({ action: "pause_campaign", campaignId: queued.campaignId }), undefined)).status).toBe(200);
+  await runSmsQueue(); expect(fetchMock).not.toHaveBeenCalled();
+  const paused = await (await GET(request(), undefined)).json();
+  expect(paused.smsCampaigns.find((c: any) => c.id === queued.campaignId)).toMatchObject({ paused: true, counts: { queued: 2 } });
+  expect((await POST(request({ action: "resume_campaign", campaignId: queued.campaignId }), undefined)).status).toBe(200);
+  await runSmsQueue(1); expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect((await POST(request({ action: "cancel_campaign", campaignId: queued.campaignId }), undefined)).status).toBe(200);
+  await runSmsQueue(); expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(smsState(await readDatabase()).jobs.map(j => j.status)).toEqual(["accepted", "cancelled"]);
+});
+
+it("does not claim the next SMS after a campaign is paused during a provider request", async () => {
+  await transaction(db => smsState(db).templates.push({ id: "direct", name: "Direct", kind: "direct", body: "Hello", active: true, updatedAt: new Date().toISOString() }));
+  const input = { kind: "direct", ids: [], numbers: "0771234567\n0712345678", templateId: "direct" };
+  const preview = await (await POST(request({ action: "preview", ...input }), undefined)).json();
+  const queued = await (await POST(request({ action: "queue", ...input, token: preview.token, expiresAt: preview.expiresAt }), undefined)).json();
+  let finish!: (response: Response) => void, started!: () => void;
+  const called = new Promise<void>(resolve => { started = resolve; });
+  const fetchMock = vi.fn(() => { started(); return new Promise<Response>(resolve => { finish = resolve; }); }); vi.stubGlobal("fetch", fetchMock);
+  const worker = runSmsQueue(); await called;
+  expect((await POST(request({ action: "pause_campaign", campaignId: queued.campaignId }), undefined)).status).toBe(200);
+  finish(new Response(JSON.stringify({ status: "success" }), { status: 200 })); await worker;
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(smsState(await readDatabase()).jobs.map(j => j.status)).toEqual(["accepted", "queued"]);
+});
+
+it("expires overdue messages including paused messages and never sends them", async () => {
+  const old = new Date(Date.now() - 25 * 3600000).toISOString();
+  await transaction(db => { const state = smsState(db); state.pausedCampaignIds = ["old"]; state.jobs.push({ id: "old-job", campaignId: "old", kind: "direct", candidateId: "direct:94771234567", phone: "94771234567", body: "Hello", templateBody: "Hello", sender: "UnicomTIC", segments: 1, createdAt: old, status: "queued" }); });
+  const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+  expect(smsTickRequired(smsState(await readDatabase()))).toBe(true);
+  await runSmsQueue();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(smsState(await readDatabase()).jobs[0].status).toBe("expired");
+  expect(smsExpiry({ createdAt: "2026-12-03T12:00:00.000Z", kind: "workshop_tomorrow" })).toBe(Date.parse("2026-12-04T00:00:00+05:30"));
+});
+
+it("warns about recent contact across reminder types and backs off on provider errors", async () => {
+  await transaction(db => { const state = smsState(db); state.templates.push({ id: "direct", name: "Direct", kind: "direct", body: "Hello", active: true, updatedAt: new Date().toISOString() }); state.jobs.push({ id: "existing", campaignId: "other", kind: "application_pending", candidateId: "application_pending:r", phone: "94771234567", body: "Hello", templateBody: "Hello", sender: "UnicomTIC", segments: 1, createdAt: new Date().toISOString(), status: "accepted" }); });
+  const input = { kind: "direct", ids: [], numbers: "0771234567\n0712345678", templateId: "direct" };
+  const preview = await (await POST(request({ action: "preview", ...input }), undefined)).json();
+  expect(preview.rows.map((r: any) => r.recentContact)).toEqual([true, false]);
+  expect((await POST(request({ action: "queue", ...input, token: preview.token, expiresAt: preview.expiresAt }), undefined)).status).toBe(200);
+  const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 429 })); vi.stubGlobal("fetch", fetchMock);
+  await runSmsQueue(); await runSmsQueue();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  const state = smsState(await readDatabase());
+  expect(state.jobs.slice(1).map(j => j.status)).toEqual(["uncertain", "queued"]);
+  expect(Date.parse(state.providerRetryAt!)).toBeGreaterThan(Date.now());
+});
+
+it("requires a new preview if another campaign contacts the number after review", async () => {
+  await transaction(db => smsState(db).templates.push({ id: "direct", name: "Direct", kind: "direct", body: "Hello", active: true, updatedAt: new Date().toISOString() }));
+  const input = { kind: "direct", ids: [], numbers: "0771234567", templateId: "direct" };
+  const preview = await (await POST(request({ action: "preview", ...input }), undefined)).json();
+  expect(preview.rows[0].recentContact).toBe(false);
+  await transaction(db => smsState(db).jobs.push({ id: "recent", campaignId: "other", kind: "application_pending", candidateId: "application_pending:r", phone: "94771234567", body: "Hello", templateBody: "Hello", sender: "UnicomTIC", segments: 1, createdAt: new Date().toISOString(), status: "accepted" }));
+  expect((await POST(request({ action: "queue", ...input, token: preview.token, expiresAt: preview.expiresAt }), undefined)).status).toBe(409);
+});
+
+it("restricts, filters and paginates SMS history, and exports masked numbers", async () => {
+  await transaction(db => {
+    const state = smsState(db);
+    for (let i = 0; i < 55; i++) state.jobs.push({ id: `history-${i}`, campaignId: "history-campaign", kind: "application_pending", candidateId: "application_pending:r", studentId: "s", phone: "94771234567", body: "Private message", templateBody: "Private message", sender: "UnicomTIC", segments: 1, createdAt: new Date().toISOString(), status: i === 0 ? "uncertain" : "accepted" });
+  });
+  const historyRequest = (query: string, role: string) => new NextRequest(`http://localhost/api/admin/sms/history?${query}`, { headers: { cookie: `${SESSION_COOKIE}=${signSession({ email: "admin@example.com", name: "Admin", role })}` } });
+  expect((await historyGet(historyRequest("", "examiner"), undefined)).status).toBe(403);
+  const page = await (await historyGet(historyRequest("search=Test%20Student&page=2", "admin"), undefined)).json();
+  expect(page.total).toBe(55); expect(page.rows).toHaveLength(5); expect(page.rows[0]).toMatchObject({ name: "Test Student", phone: "••••4567" });
+  expect(page.rows[0].body).toBeUndefined();
+  const filtered = await (await historyGet(historyRequest("status=uncertain", "admin"), undefined)).json();
+  expect(filtered.total).toBe(1);
+  const csv = await (await historyGet(historyRequest("status=uncertain&export=csv", "admin"), undefined)).text();
+  expect(csv).toContain("Test Student"); expect(csv).not.toContain("94771234567"); expect(csv).not.toContain("Private message");
+  await transaction(db => { db.students.find(s => s.id === "s")!.full_name = "=HYPERLINK(\"bad\")"; });
+  const escaped = await (await historyGet(historyRequest("status=uncertain&export=csv", "admin"), undefined)).text();
+  expect(escaped).toContain("\"'=HYPERLINK(");
+});
+
+it("binds scheduled time to the preview and sends only when due", async () => {
+  await transaction(db => smsState(db).templates.push({ id: "direct", name: "Direct", kind: "direct", body: "Scheduled", active: true, updatedAt: new Date().toISOString() }));
+  const scheduled = new Date(Date.now() + 3600000).toISOString();
+  const input = { kind: "direct", ids: [], numbers: "0771234567", templateId: "direct", scheduleAt: scheduled };
+  const preview = await (await POST(request({ action: "preview", ...input }), undefined)).json();
+  expect((await POST(request({ action: "queue", ...input, scheduleAt: new Date(Date.now() + 7200000).toISOString(), token: preview.token, expiresAt: preview.expiresAt }), undefined)).status).toBe(409);
+  expect((await POST(request({ action: "queue", ...input, token: preview.token, expiresAt: preview.expiresAt }), undefined)).status).toBe(200);
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "success" }), { status: 200 })); vi.stubGlobal("fetch", fetchMock);
+  expect(smsTickRequired(smsState(await readDatabase()))).toBe(false);
+  await runSmsQueue(); expect(fetchMock).not.toHaveBeenCalled();
+  await transaction(db => { smsState(db).jobs[0].scheduledAt = new Date(Date.now() - 1000).toISOString(); });
+  await runSmsQueue(); expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("automatically queues one application reminder for selected intakes and skips it after submission", async () => {
+  await transaction(db => {
+    db.registrations[0].created_at = new Date(Date.now() - 8 * 86400000).toISOString();
+    Object.assign(smsState(db).settings, { autoApplication: true, autoApplicationDays: 7, autoApplicationTime: "00:00", autoApplicationTemplateId: "template", autoApplicationCampaignIds: [db.campaigns[0].id] });
+  });
+  expect(smsTickRequired(smsState(await readDatabase()))).toBe(true);
+  await runSmsQueue(0); await transaction(db => { delete smsState(db).lastApplicationScanDay; }); await runSmsQueue(0);
+  expect(smsState(await readDatabase()).jobs).toHaveLength(1);
+  await transaction(db => { db.applications.push({ id: "auto-app", application_no: "APP", registration_id: "r", student_id: "s", campaign_id: db.campaigns[0].id, ol_results: { year: "", index_no: "", maths: "", english: "", science: "" }, al_results: { stream: "", year: "", index_no: "", summary: "" }, emergency_contact: { name: "", relation: "", phone: "" }, statement_of_purpose: "", status: "submitted", submitted_at: new Date().toISOString(), created_at: new Date().toISOString() }); });
+  const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+  await runSmsQueue();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(smsState(await readDatabase()).jobs[0].status).toBe("skipped");
+});
 it("protects recipient data and counts GSM extension and Unicode segments", async () => {
   expect((await GET(request(undefined, "examiner"), undefined)).status).toBe(403);
   expect(smsSegments("a".repeat(160)).segments).toBe(1);
@@ -53,6 +169,8 @@ it("prevents deletion of the active automatic workshop reminder template", async
   await transaction(db => Object.assign(smsState(db).settings, { autoWorkshop: true, autoTemplateId: template.id }));
   expect((await POST(request({ action: "delete_template", id: template.id, updatedAt: template.updatedAt }), undefined)).status).toBe(409);
   expect(smsState(await readDatabase()).templates.some(t => t.id === template.id)).toBe(true);
+  expect((await POST(request({ action: "template", template: { ...template, body: "Changed message" } }), undefined)).status).toBe(403);
+  expect((await POST(request({ action: "template", template: { ...template, active: false } }, "super_admin"), undefined)).status).toBe(409);
 });
 it("uses a short same-site SMS form link that survives a slug change", async () => {
   vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://uticx.com");
@@ -84,17 +202,18 @@ it("explains separately whether the Text.lk token or sender ID is missing", asyn
 });
 it("saves supported Text.lk Sender IDs and explains invalid settings", async () => {
   const settings = smsState(await readDatabase()).settings;
+  expect((await POST(request({ action: "settings", settings }, "admin"), undefined)).status).toBe(403);
   for (const sender of ["Unicom TIC", "Unicom-TIC", "Text.lk", "Brand_1", "+94771234567"]) {
-    const response = await POST(request({ action: "settings", settings: { ...settings, sender } }), undefined);
+    const response = await POST(request({ action: "settings", settings: { ...settings, sender } }, "super_admin"), undefined);
     expect(response.status).toBe(200);
     expect(smsState(await readDatabase()).settings.sender).toBe(sender);
   }
-  const badSender = await POST(request({ action: "settings", settings: { ...settings, sender: "An overly long sender name" } }), undefined);
+  const badSender = await POST(request({ action: "settings", settings: { ...settings, sender: "An overly long sender name" } }, "super_admin"), undefined);
   expect(badSender.status).toBe(400);
   const senderError = await badSender.json();
   expect(senderError.message).toContain("Sender ID");
   expect(senderError.fieldErrors.sender[0]).toContain("up to 11");
-  const badLimit = await POST(request({ action: "settings", settings: { ...settings, sender: "Unicom TIC", dailyLimit: 0 } }), undefined);
+  const badLimit = await POST(request({ action: "settings", settings: { ...settings, sender: "Unicom TIC", dailyLimit: 0 } }, "super_admin"), undefined);
   expect(badLimit.status).toBe(400);
   const limitError = await badLimit.json();
   expect(limitError.message).toContain("Daily limit");
@@ -123,6 +242,14 @@ it("allows a shared active template for direct numbers but rejects personal vari
   expect((await response.json()).rows[0].body).toBe("Please visit the office.");
   expect((await POST(request({ ...shared, templateId: "template" }), undefined)).status).toBe(400);
   expect((await POST(request({ action: "template", template: { name: "Direct", kind: "direct", body: "Hello {{name}}", active: true } }), undefined)).status).toBe(400);
+});
+it("stores an explicit template language without inferring recipient language", async () => {
+  const response = await POST(request({ action: "template", template: { name: "Tamil reminder", kind: "direct", body: "வணக்கம்", language: "ta", active: true } }), undefined);
+  expect(response.status).toBe(200);
+  const saved = (await response.json()).template;
+  expect(saved.language).toBe("ta");
+  const preview = await (await POST(request({ action: "preview", kind: "direct", ids: [], numbers: "0771234567", templateId: saved.id }), undefined)).json();
+  expect(preview.rows[0]).toMatchObject({ body: "வணக்கம்", encoding: "Unicode" });
 });
 it("sends the exact personalized preview only to the test phone and leaves the campaign available", async () => {
   const input = { kind: "application_pending", ids: ["application_pending:r"], numbers: "", templateId: "template" };
@@ -210,6 +337,34 @@ it("automatically queues a selected workshop once and excludes late bookings", a
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: true, data: { sms_id: "id" } }), { status: 200 })); vi.stubGlobal("fetch", fetchMock);
   await runSmsQueue(); await runSmsQueue();
   expect(fetchMock).toHaveBeenCalledTimes(1); expect(smsState(await readDatabase()).jobs).toHaveLength(1);
+});
+it("queues an automatic booking confirmation once and skips it if the workshop is disabled", async () => {
+  const now = Date.now();
+  await transaction(db => {
+    db.workshops.push({ id: "w", campaign_id: db.campaigns[0].id, title: "Orientation", description: "", venue: "Jaffna", address: "", google_maps_url: "", start_time: new Date(now + 86400000).toISOString(), end_time: new Date(now + 90000000).toISOString(), reminder_schedule: { days_before: [] }, is_active: true, created_at: new Date(now).toISOString() });
+    db.workshopBookings.push({ id: "b", registration_id: "r", student_id: "s", workshop_id: "w", status: "confirmed", created_at: new Date(now).toISOString() });
+    Object.assign(smsState(db).settings, { autoBooking: true, autoTime: "00:00", autoBookingTemplateId: "starter-booked", workshopIds: ["w"] });
+  });
+  expect(smsTickRequired(smsState(await readDatabase()))).toBe(true);
+  await runSmsQueue(0); await runSmsQueue(0);
+  expect(smsState(await readDatabase()).jobs).toHaveLength(1);
+  await transaction(db => { db.workshops[0].is_active = false; });
+  const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock); await runSmsQueue();
+  expect(fetchMock).not.toHaveBeenCalled(); expect(smsState(await readDatabase()).jobs[0].status).toBe("skipped");
+});
+it("only queues automatic absence follow-up for marked absences", async () => {
+  const now = Date.now();
+  await transaction(db => {
+    db.workshops.push({ id: "w", campaign_id: db.campaigns[0].id, title: "Orientation", description: "", venue: "Jaffna", address: "", google_maps_url: "", start_time: new Date(now - 90000000).toISOString(), end_time: new Date(now - 86400000).toISOString(), reminder_schedule: { days_before: [] }, is_active: false, created_at: new Date(now - 100000000).toISOString() });
+    db.workshopBookings.push({ id: "b", registration_id: "r", student_id: "s", workshop_id: "w", status: "confirmed", created_at: new Date(now - 100000000).toISOString() });
+    Object.assign(smsState(db).settings, { autoAbsent: true, autoTime: "00:00", autoAbsentTemplateId: "starter-absent", workshopIds: ["w"] });
+  });
+  await runSmsQueue(0); expect(smsState(await readDatabase()).jobs).toHaveLength(0);
+  await transaction(db => { db.attendance.push({ id: "att", workshop_id: "w", student_id: "s", status: "absent", student_exam_id: "", marked_by: "admin", marked_at: new Date(now).toISOString(), verification_method: "manual" }); delete smsState(db).lastWorkshopFollowupScanDay; });
+  await runSmsQueue(0); expect(smsState(await readDatabase()).jobs[0]).toMatchObject({ campaignId: "auto-absent:b", status: "queued" });
+  await transaction(db => { db.attendance[0].status = "attended"; });
+  const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock); await runSmsQueue();
+  expect(fetchMock).not.toHaveBeenCalled(); expect(smsState(await readDatabase()).jobs[0].status).toBe("skipped");
 });
 it("avoids loading the full store when SMS is idle, while waking for due reminders and queued jobs", async () => {
   const state = smsState(await readDatabase()), now = Date.now();

@@ -302,6 +302,7 @@ export default function AdminRegistrationsPage() {
                         <div className="text-slate-900">{r.email}</div>
                         <button type="button" className="mt-1 text-[11px] font-semibold text-blue-700 underline" onClick={() => setEmailTarget({ studentId: r.student_id, name: r.studentName, email: r.email })}>Edit email</button>
                         <div className="text-[11px] text-slate-400">{r.phone}</div>
+                        <a href={`/admin/sms?studentId=${encodeURIComponent(r.student_id)}`} className="text-[11px] font-semibold text-blue-700 underline">SMS history</a>
                       </td>
                       <td className="p-3.5">
                         <span className="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-semibold text-[11px]">
