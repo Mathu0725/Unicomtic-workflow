@@ -7,6 +7,7 @@ import { getSession, safeEqual } from "@/lib/security/session";
 import { emailCandidateResolver } from "@/lib/email/candidates";
 import { available, normalizeSmsPhone, previewToken, queueSms, queueTestSms, renderSms, smsCandidates, smsKinds, smsSegments, smsState, unitsReservedToday, validateBody, type SmsCandidate } from "@/lib/sms/core";
 import { workshopSheetSummary } from "@/lib/workshops/sheet-sync";
+import { templateSupportsKind } from "@/lib/sms/template-compatibility";
 export const dynamic = "force-dynamic";
 const kindSchema = z.enum(smsKinds);
 const selection = z.object({ kind: kindSchema, ids: z.array(z.string().max(200)).max(500), numbers: z.string().max(8000).default(""), templateId: z.string().max(128), expiresAt: z.number().int().optional(), token: z.string().optional() });
@@ -19,10 +20,10 @@ const settingsSchema = z.object({
 });
 
 function prepared(db: ReturnType<typeof getDb>, input: z.infer<typeof selection>, expiresAt: number) {
-  const state = smsState(db), template = state.templates.find(t => t.id === input.templateId && t.active && t.kind === input.kind);
+  const state = smsState(db), template = state.templates.find(t => t.id === input.templateId && templateSupportsKind(t, input.kind));
   if (!process.env.TEXTLK_API_TOKEN) throw new RequestError("Text.lk API token is missing. Add TEXTLK_API_TOKEN to the production environment and redeploy.");
   if (!state.settings.sender) throw new RequestError("Sender ID is missing. Open SMS Center → Settings, enter your approved Text.lk Sender ID, and save settings.");
-  if (!template) throw new RequestError("Choose an active template for this reminder type.");
+  if (!template) throw new RequestError(input.kind === "direct" ? "Choose an active template without personalized variables for direct numbers." : "Choose an active template for this reminder type.");
   let candidates: SmsCandidate[];
   if (input.kind === "direct") {
     const raw = input.numbers.split(/[\s,;]+/).filter(Boolean);
@@ -69,6 +70,7 @@ export const POST = route(async req => {
   }
   if (raw.action === "template") {
     const t = z.object({ id: z.string().max(128).optional(), name: z.string().trim().min(1).max(100), kind: kindSchema, body: z.string().min(1).max(1000), active: z.boolean() }).parse(raw.template); validateBody(t.body);
+    if (t.kind === "direct" && !templateSupportsKind({ ...t, active: true }, "direct")) throw new RequestError("Direct-number templates cannot use candidate or form variables. Use a complete shared message instead.");
     const existing = t.id && state.templates.find(x => x.id === t.id); if (t.id && !existing) throw new RequestError("Template no longer exists.", 404);
     const saved = { ...t, id: t.id || randomUUID(), updatedAt: new Date().toISOString() };
     if (existing) Object.assign(existing, saved); else state.templates.push(saved);

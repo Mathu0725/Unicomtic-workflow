@@ -9,7 +9,9 @@ import { appSecret } from "../security/secrets";
 import { RequestError } from "../http";
 import type { SmsKind, SmsState, SmsJob } from "./types";
 import { smsSegments } from "./segments";
+import { normalizeSmsPhone } from "./phone";
 export { smsSegments } from "./segments";
+export { normalizeSmsPhone } from "./phone";
 
 export const smsKinds = ["application_pending", "workshop_unbooked", "workshop_booked", "attendance_pending", "workshop_missed", "workshop_tomorrow", "direct"] as const;
 export const variables = ["name", "reference", "intake", "application_link", "workshop_booking_link", "workshop_name", "workshop_date", "workshop_time", "venue", "address", "maps_link"] as const;
@@ -31,10 +33,6 @@ export function smsState(db: DatabaseStore): SmsState {
   ];
   for (const template of additional) if (!state.deletedDefaultTemplateIds?.includes(template.id) && !state.templates.some(t => t.id === template.id)) state.templates.push(template);
   return state;
-}
-export function normalizeSmsPhone(value: string) {
-  const n = value.replace(/[\s()\-]/g, "").replace(/^(?:\+94|0094|94)/, "0");
-  return /^07\d{8}$/.test(n) ? `94${n.slice(1)}` : "";
 }
 export function validateBody(body: string) {
   if (!body.trim() || body.length > 1000) throw new RequestError("Message must contain 1–1000 characters.");

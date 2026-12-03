@@ -14,6 +14,8 @@ Provider acceptance is not proof of handset delivery. Timeouts and other ambiguo
 
 Templates can be deleted after confirmation. An active automatic workshop reminder template must first be replaced in Settings. Deletion does not cancel messages already queued and does not remove delivery history.
 
+For Direct numbers, import a CSV, XLSX or XLS file locally in the browser (first worksheet only, maximum 2 MB and 2,000 rows). Choose the phone column, review invalid, duplicate and restored-leading-zero counts, and explicitly apply the valid numbers to the editable recipient list. A campaign accepts at most 500 distinct numbers; larger lists need separate files or campaigns. Formula cells are rejected. Uploading does not queue SMS. Direct numbers are not matched to candidate records, so use an active shared template without personal, form or workshop variables; a shared template from another reminder type can also be selected.
+
 Application and workshop booking placeholders use a shorter same-domain `/s/` form link where that is shorter than the existing link. The short code is based on the form's stable ID and redirects to its current slug; existing form links remain valid. The short link does not bypass the form's existing access checks. When no single available form can be identified, no link is generated and preview requests using that variable are rejected.
 
 ## Workshop automation

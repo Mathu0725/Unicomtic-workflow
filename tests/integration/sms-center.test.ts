@@ -113,6 +113,17 @@ it("previews personalized messages, queues once and sends through the server", a
   const jobs = smsState(await readDatabase()).jobs; expect(jobs).toHaveLength(1); expect(jobs[0]).toMatchObject({ status: "accepted", providerId: "provider-1" });
   expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer test-token");
 });
+it("allows a shared active template for direct numbers but rejects personal variables", async () => {
+  await transaction(db => {
+    smsState(db).templates.push({ id: "shared", name: "Shared", kind: "application_pending", body: "Please visit the office.", active: true, updatedAt: new Date().toISOString() });
+  });
+  const shared = { action: "preview", kind: "direct", ids: [], numbers: "0771234567", templateId: "shared" };
+  const response = await POST(request(shared), undefined);
+  expect(response.status).toBe(200);
+  expect((await response.json()).rows[0].body).toBe("Please visit the office.");
+  expect((await POST(request({ ...shared, templateId: "template" }), undefined)).status).toBe(400);
+  expect((await POST(request({ action: "template", template: { name: "Direct", kind: "direct", body: "Hello {{name}}", active: true } }), undefined)).status).toBe(400);
+});
 it("sends the exact personalized preview only to the test phone and leaves the campaign available", async () => {
   const input = { kind: "application_pending", ids: ["application_pending:r"], numbers: "", templateId: "template" };
   const preview = await (await POST(request({ action: "preview", ...input }), undefined)).json();
