@@ -51,7 +51,6 @@ export async function submitRequest(url: string, payload: unknown) {
         try {
             const response = await fetchWithTimeout(url, {
                 method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body,
-                signal: AbortSignal.timeout(30000),
             });
             let data: any;
             try { data = await response.clone().json(); } catch { }

@@ -10,12 +10,21 @@ export function retryAfterMs(value: string | null, now = Date.now()) {
     return Number.isFinite(delay) ? Math.max(0, delay) : 0;
 }
 export async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 30000) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    let timedOut = false;
+    if (init.signal?.aborted) cancel();
+    else init.signal?.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
     try {
-        return await fetch(url, { cache: "no-store", ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
+        return await fetch(url, { cache: "no-store", ...init, signal: controller.signal });
     } catch (error: any) {
         if (init.signal?.aborted) throw error;
-        const timeout = ["TimeoutError", "AbortError"].includes(error?.name);
+        const timeout = timedOut || ["TimeoutError", "AbortError"].includes(error?.name);
         throw new ApiError(timeout ? "The server took too long to respond. Your request may have been saved. Check its status before repeating this action." : "Could not reach admissions. Check your connection and try again.", 0, timeout ? "REQUEST_TIMEOUT" : "NETWORK_ERROR");
+    } finally {
+        clearTimeout(timer);
+        init.signal?.removeEventListener("abort", cancel);
     }
 }
 export async function readJson(response: Response, readOnly = false) {

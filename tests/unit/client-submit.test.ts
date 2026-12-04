@@ -2,6 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { submitRequest, pendingPayload } from "../../src/lib/client/submit";
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it("submits when newer AbortSignal methods are unavailable", async () => {
+    vi.stubGlobal("AbortSignal", {});
+    vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes.fill(6) });
+    const fetch = vi.fn().mockResolvedValue(new Response('{"success":true}'));
+    vi.stubGlobal("fetch", fetch);
+    await expect(submitRequest("/api/forms/older-browser-test", { name: "Applicant" })).resolves.toMatchObject({ status: 200 });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0][1].headers["Idempotency-Key"]).toHaveLength(48);
+});
+
 it("reuses one submission key through network failure and a busy-server response", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes.fill(7) });

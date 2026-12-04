@@ -1,6 +1,32 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError, fetchWithTimeout, retryAfterMs } from "../../src/lib/client/api";
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+it("loads data when newer AbortSignal methods are unavailable", async () => {
+    vi.stubGlobal("AbortSignal", {});
+    const fetch = vi.fn().mockResolvedValue(new Response('{"success":true}'));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    await expect(fetchWithTimeout("/api/forms/test", { signal: controller.signal })).resolves.toMatchObject({ status: 200 });
+    expect(fetch).toHaveBeenCalledOnce();
+});
+it("aborts on timeout and forwards caller cancellation without misreporting it", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("AbortSignal", {});
+    const abortError = new DOMException("cancelled", "AbortError");
+    vi.stubGlobal("fetch", vi.fn((_url, init: RequestInit) => new Promise((_resolve, reject) => {
+        if (init.signal?.aborted) reject(abortError);
+        else init.signal?.addEventListener("abort", () => reject(abortError));
+    })));
+    const timeout = fetchWithTimeout("/api/forms/test", {}, 100);
+    const timeoutCheck = expect(timeout).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(100);
+    await timeoutCheck;
+    const controller = new AbortController();
+    const cancelled = fetchWithTimeout("/api/forms/test", { signal: controller.signal });
+    controller.abort();
+    await expect(cancelled).rejects.toBe(abortError);
+    expect(vi.getTimerCount()).toBe(0);
+});
 it("retries an unreadable read-only response once and reports a load error without implying a save", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response("<html>Proxy token=secret</html>", { status: 502 }));
     vi.stubGlobal("fetch", fetch);
