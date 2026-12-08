@@ -1,0 +1,42 @@
+export type WhatsAppConsentScope = "updates" | "marketing";
+export type WhatsAppConsentEvent = {
+  id: string;
+  phone: string;
+  bsuid?: string;
+  studentId?: string;
+  scope: WhatsAppConsentScope;
+  action: "requested" | "confirmed" | "revoked";
+  at: string;
+  source: string;
+  textVersion?: string;
+  submissionId?: string;
+};
+
+export type WhatsAppContact = {
+  id: string;
+  phone?: string;
+  bsuid?: string;
+  lastInboundAt?: string;
+};
+
+export type WhatsAppInboundMessage = {
+  id: string;
+  contactId: string;
+  at: string;
+  type: string;
+  text?: string;
+};
+
+export type WhatsAppStatusEvent = {
+  key: string;
+  messageId: string;
+  status: string;
+  at: string;
+};
+
+export type WhatsAppState = {
+  contacts: WhatsAppContact[];
+  consentEvents: WhatsAppConsentEvent[];
+  incoming: WhatsAppInboundMessage[];
+  statuses: WhatsAppStatusEvent[];
+};

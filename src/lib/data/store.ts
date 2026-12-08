@@ -417,6 +417,7 @@ export interface CustomEmailTemplate {
 // Initial In-Memory Database
 export class DatabaseStore {
   sms?: import("../sms/types").SmsState;
+  whatsapp?: import("../whatsapp/types").WhatsAppState;
   emailTemplates: Partial<Record<NotificationTemplateId, SavedEmailTemplate>> = {};
   emailAttachmentFiles: Record<string, import("../email/attachments").EmailAttachment> = {};
   customEmailTemplates: CustomEmailTemplate[] = [];
