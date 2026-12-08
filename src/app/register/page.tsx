@@ -362,6 +362,7 @@ export default function RegisterPage() {
             </div>
 
             <WorkshopChoice value={workshopId} onChange={setWorkshopId} />
+            <p className="text-center text-sm text-slate-600">Need help? <a className="font-semibold text-blue-700 underline" href="tel:+94740030977">Call support: +94 74 003 0977</a></p>
             {/* Submit Button */}
             <div className="pt-4">
               <button

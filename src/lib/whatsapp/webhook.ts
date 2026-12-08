@@ -49,11 +49,15 @@ export function applyWhatsAppWebhook(db: DatabaseStore, payload: any, now = new 
       if (!contact) { contact = { id: randomUUID(), phone: identityConflict ? undefined : phone, bsuid }; state.contacts.push(contact); }
       if (bsuid && !contact.bsuid && (!byBsuid || byBsuid.id === contact.id)) contact.bsuid = bsuid;
       if (phone && !contact.phone && (!byPhone || byPhone.id === contact.id)) contact.phone = phone;
+      const profile = array(value.contacts).map(record).find(c => c && ((phone && c.wa_id === phone) || (bsuid && c.user_id === bsuid)));
+      const displayName = record(profile?.profile)?.name;
+      if (typeof displayName === "string" && displayName.trim()) contact.displayName = displayName.trim().slice(0, 100);
       const verifiedAt = timestamp(msg.timestamp), at = verifiedAt || receivedAt;
       if (verifiedAt && (!contact.lastInboundAt || Date.parse(verifiedAt) > Date.parse(contact.lastInboundAt))) contact.lastInboundAt = verifiedAt;
       const rawText = msg.type === "text" ? msg.text?.body : msg.type === "button" ? (msg.button?.payload || msg.button?.text) : msg.type === "interactive" ? (msg.interactive?.button_reply?.id || msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.id) : undefined;
       const text = typeof rawText === "string" ? rawText.slice(0, 4096) : undefined;
-      state.incoming.push({ id: msg.id, contactId: contact.id, at, type: String(msg.type || "unknown").slice(0, 50), text });
+      const replyTo = record(msg.context)?.id;
+      state.incoming.push({ id: msg.id, contactId: contact.id, at, type: String(msg.type || "unknown").slice(0, 50), text, replyToMessageId: typeof replyTo === "string" ? replyTo.slice(0, 256) : undefined });
       const command = text?.trim().toLowerCase().replace(/_/g, " ");
       if (command) {
         // A verified BSUID-only opt-out must block future sends too. A previously

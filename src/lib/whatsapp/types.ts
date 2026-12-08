@@ -17,6 +17,8 @@ export type WhatsAppContact = {
   phone?: string;
   bsuid?: string;
   lastInboundAt?: string;
+  displayName?: string;
+  readThroughMessageId?: string;
 };
 
 export type WhatsAppInboundMessage = {
@@ -25,6 +27,7 @@ export type WhatsAppInboundMessage = {
   at: string;
   type: string;
   text?: string;
+  replyToMessageId?: string;
 };
 
 export type WhatsAppStatusEvent = {

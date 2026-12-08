@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET, POST } from "../../src/app/api/webhooks/whatsapp/route";
-import { GET as adminInbox } from "../../src/app/api/admin/whatsapp/route";
+import { GET as adminInbox, POST as updateInbox } from "../../src/app/api/admin/whatsapp/route";
 import { readDatabase, transaction } from "../../src/lib/data/repository";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
 import { NextRequest } from "next/server";
@@ -73,6 +73,31 @@ it("limits inbox access to admissions administrators", async () => {
   expect((await adminInbox(request("examiner"), undefined)).status).toBe(403);
   expect((await adminInbox(request("entrance_staff"), undefined)).status).toBe(403);
   expect((await adminInbox(request("admin"), undefined)).status).toBe(200);
+});
+
+it("orders new conversations first and only marks received messages as read", async () => {
+  const first: any = payload([message("first", "Hello", { context: { id: "sent-original" } })]);
+  first.entry[0].changes[0].value.contacts = [{ wa_id: "94771234567", profile: { name: "Siva" } }];
+  expect((await POST(signedRequest(first))).status).toBe(200);
+  expect((await POST(signedRequest(payload([message("second", "Hi", { from: "94771234568", from_user_id: "LK.account2" })])))).status).toBe(200);
+  const cookie = `${SESSION_COOKIE}=${signSession({ email: "user@example.com", name: "Test", role: "admin" })}`;
+  const inbox = async () => (await (await adminInbox(new NextRequest("http://localhost/api/admin/whatsapp", { headers: { cookie } }), undefined)).json()).conversations;
+  const mark = async (contactId: string, messageId: string) => updateInbox(new NextRequest("http://localhost/api/admin/whatsapp", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ action: "mark_read", contactId, messageId }) }), undefined);
+  let chats = await inbox();
+  expect(chats.map((chat: any) => chat.lastMessage.id)).toEqual(["second", "first"]);
+  const firstChat = chats[1];
+  expect(firstChat.displayName).toBe("Siva");
+  expect(firstChat.messages[0].replyToMessageId).toBe("sent-original");
+  expect(firstChat.unreadCount).toBe(1);
+  expect((await POST(signedRequest(payload([message("new-reply", "Thanks")])))).status).toBe(200);
+  expect((await mark(firstChat.id, "first")).status).toBe(200);
+  chats = await inbox();
+  expect(chats[0].lastMessage.id).toBe("new-reply");
+  expect(chats[0].unreadCount).toBe(1);
+  expect((await mark(firstChat.id, "second")).status).toBe(404);
+  expect((await mark(firstChat.id, "new-reply")).status).toBe(200);
+  expect((await mark(firstChat.id, "first")).status).toBe(200);
+  expect((await inbox())[0].unreadCount).toBe(0);
 });
 
 it("records interactive opt-outs and does not grant consent from an invalid timestamp", async () => {
