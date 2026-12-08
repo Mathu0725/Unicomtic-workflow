@@ -5,6 +5,8 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET, POST } from "../../src/app/api/webhooks/whatsapp/route";
 import { GET as adminInbox, POST as updateInbox } from "../../src/app/api/admin/whatsapp/route";
+import { GET as adminAudience } from "../../src/app/api/admin/whatsapp/audience/route";
+import { GET as adminTemplates, POST as submitTemplate } from "../../src/app/api/admin/whatsapp/templates/route";
 import { readDatabase, transaction } from "../../src/lib/data/repository";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
 import { NextRequest } from "next/server";
@@ -26,7 +28,7 @@ beforeEach(async () => {
   vi.stubEnv("WHATSAPP_APP_SECRET", secret); vi.stubEnv("WHATSAPP_MESSAGING_ACCOUNT_ID", "account");
   vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "sender"); vi.stubEnv("WHATSAPP_VERIFY_TOKEN", "verify-secret");
 });
-afterEach(async () => { vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); await rm(directory, { recursive: true, force: true }); });
 
 it("verifies challenge and rejects invalid signatures, account IDs and sender IDs", async () => {
   expect((await GET(new Request("https://example.com/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify-secret&hub.challenge=123"))).status).toBe(200);
@@ -73,6 +75,46 @@ it("limits inbox access to admissions administrators", async () => {
   expect((await adminInbox(request("examiner"), undefined)).status).toBe(403);
   expect((await adminInbox(request("entrance_staff"), undefined)).status).toBe(403);
   expect((await adminInbox(request("admin"), undefined)).status).toBe(200);
+});
+
+it("restricts audience and template data to administrators", async () => {
+  const request = (path: string, role?: string) => new NextRequest(`http://localhost/api/admin/whatsapp/${path}`, { headers: role ? { cookie: `${SESSION_COOKIE}=${signSession({ email: "user@example.com", name: "Test", role })}` } : {} });
+  for (const [handler, path] of [[adminAudience, "audience"], [adminTemplates, "templates"]] as const) {
+    expect((await handler(request(path), undefined)).status).toBe(401);
+    expect((await handler(request(path, "entrance_staff"), undefined)).status).toBe(403);
+    expect((await handler(request(path, "admin"), undefined)).status).toBe(200);
+  }
+});
+
+it("submits a template only once and does not retry an uncertain provider request", async () => {
+  vi.stubEnv("WHATSAPP_ACCESS_TOKEN", "secret-token"); vi.stubEnv("WHATSAPP_MESSAGING_ACCOUNT_ID", "12345");
+  const fetch = vi.fn().mockRejectedValue(new Error("network timed out")); vi.stubGlobal("fetch", fetch);
+  const data = { requestId: "f6efc413-1b3e-4d5d-a833-307a70aeaa90", name: "welcome", language: "en_US", category: "UTILITY", body: "Hello {{1}}", examples: ["Nila"], buttons: [{ type: "URL", text: "View details", url: "https://uticx.com" }] };
+  const cookie = `${SESSION_COOKIE}=${signSession({ email: "user@example.com", name: "Test", role: "admin" })}`;
+  const request = (body: unknown) => new NextRequest("http://localhost/api/admin/whatsapp/templates", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const first = await submitTemplate(request(data), undefined);
+  expect(first.status).toBe(200); expect((await first.json()).status).toBe("uncertain");
+  const retry = await submitTemplate(request(data), undefined);
+  expect((await retry.json()).status).toBe("uncertain"); expect(fetch).toHaveBeenCalledTimes(1);
+  expect((await submitTemplate(request({ ...data, requestId: "b3ee25b8-b285-4cc9-b961-c24fb31698dd" }), undefined)).status).toBe(409);
+  expect((await submitTemplate(request({ ...data, body: "Hello {{1}}!" }), undefined)).status).toBe(409);
+});
+
+it("sends approved template content only after an authorized request", async () => {
+  vi.stubEnv("WHATSAPP_ACCESS_TOKEN", "secret-token"); vi.stubEnv("WHATSAPP_MESSAGING_ACCOUNT_ID", "12345");
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: "1020", status: "PENDING" }), { status: 200 })); vi.stubGlobal("fetch", fetch);
+  const data = { requestId: "2aa70610-ea63-451b-b73d-58c401c919a4", name: "workshop_reminder", language: "en_US", category: "UTILITY", body: "Hello {{1}}", examples: ["Nila"], buttons: [{ type: "PHONE_NUMBER", text: "Call", phone_number: "+94740030977" }] };
+  const request = (role: string, origin = "http://localhost") => new NextRequest("http://localhost/api/admin/whatsapp/templates", { method: "POST", headers: { cookie: `${SESSION_COOKIE}=${signSession({ email: "user@example.com", name: "Test", role })}`, "content-type": "application/json", origin }, body: JSON.stringify(data) });
+  expect((await submitTemplate(request("entrance_staff"), undefined)).status).toBe(403);
+  expect((await submitTemplate(request("admin", "https://evil.example"), undefined)).status).toBe(403);
+  const response = await submitTemplate(request("admin"), undefined);
+  expect((await response.json()).status).toBe("submitted");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe("https://graph.facebook.com/v27.0/12345/message_templates");
+  expect(init.headers.Authorization).toBe("Bearer secret-token");
+  expect(JSON.parse(init.body)).toMatchObject({ name: "workshop_reminder", category: "UTILITY", components: [{ type: "BODY", example: { body_text: [["Nila"]] } }, { type: "BUTTONS" }] });
+  expect(whatsAppState(await readDatabase()).templateRequests?.[0]).toMatchObject({ status: "submitted", providerId: "1020" });
 });
 
 it("orders new conversations first and only marks received messages as read", async () => {

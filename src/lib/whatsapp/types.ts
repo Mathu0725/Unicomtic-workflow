@@ -42,4 +42,5 @@ export type WhatsAppState = {
   consentEvents: WhatsAppConsentEvent[];
   incoming: WhatsAppInboundMessage[];
   statuses: WhatsAppStatusEvent[];
+  templateRequests?: { requestId: string; hash: string; account: string; name: string; language: string; actor: string; status: "submitting" | "submitted" | "rejected" | "uncertain"; createdAt: string; providerId?: string }[];
 };

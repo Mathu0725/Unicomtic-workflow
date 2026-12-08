@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Headphones, MessageCircle, RefreshCw, Search, UserRound } from "lucide-react";
 import { api } from "@/lib/client/api";
+import { WhatsAppAudience, WhatsAppTemplates, WhatsAppAutomations } from "@/components/whatsapp-center-tools";
 
 type Message = { id: string; at: string; type: string; text?: string; replyToMessageId?: string };
 type Conversation = { id: string; phone?: string; bsuid?: string; displayName?: string; lastMessage: Message; unreadCount: number; messages: Message[] };
@@ -12,7 +13,7 @@ const description = (message: Message) => message.text || `[${message.type || "m
 const timeOf = (date: string) => new Date(date).toLocaleString("en-LK", { timeZone: "Asia/Colombo", hour: "numeric", minute: "2-digit" });
 const dateOf = (date: string) => new Date(date).toLocaleDateString("en-LK", { timeZone: "Asia/Colombo", day: "numeric", month: "short", year: "numeric" });
 
-export default function WhatsAppPage() {
+function WhatsAppInbox() {
   const [data, setData] = useState<Inbox | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -58,4 +59,9 @@ export default function WhatsAppPage() {
     </div>
     <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600"><summary className="cursor-pointer font-semibold text-slate-700">Delivery events ({data?.statuses.length || 0})</summary>{!data?.statuses.length ? <p className="mt-3 text-slate-400">No delivery events received yet.</p> : <ul className="mt-3 divide-y divide-slate-100">{data.statuses.map(status => <li key={status.key} className="break-all py-2"><strong>{status.status}</strong> · {status.messageId} <span className="text-xs text-slate-400"> · {dateOf(status.at)} {timeOf(status.at)}</span></li>)}</ul>}</details>
   </div>;
+}
+
+export default function WhatsAppPage() {
+  const [tab, setTab] = useState<"inbox" | "templates" | "audience" | "automations">("inbox");
+  return <div className="space-y-4"><nav aria-label="WhatsApp Center sections" className="flex flex-wrap gap-2">{([ ["inbox", "Inbox"], ["templates", "Templates"], ["audience", "Audience"], ["automations", "Automations"] ] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === id ? "bg-emerald-700 text-white" : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>)}</nav>{tab === "inbox" ? <WhatsAppInbox /> : tab === "templates" ? <WhatsAppTemplates /> : tab === "audience" ? <WhatsAppAudience /> : <WhatsAppAutomations />}</div>;
 }
