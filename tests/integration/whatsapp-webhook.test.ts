@@ -7,6 +7,7 @@ import { GET, POST } from "../../src/app/api/webhooks/whatsapp/route";
 import { GET as adminInbox, POST as updateInbox } from "../../src/app/api/admin/whatsapp/route";
 import { GET as adminAudience } from "../../src/app/api/admin/whatsapp/audience/route";
 import { GET as adminTemplates, POST as submitTemplate } from "../../src/app/api/admin/whatsapp/templates/route";
+import { GET as connectionStatus } from "../../src/app/api/admin/whatsapp/connection/route";
 import { readDatabase, transaction } from "../../src/lib/data/repository";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
 import { NextRequest } from "next/server";
@@ -38,6 +39,25 @@ it("verifies challenge and rejects invalid signatures, account IDs and sender ID
   expect((await POST(signedRequest(payload([message("one", "Hello")], [], "other")))).status).toBe(400);
   expect((await POST(signedRequest(payload([message("one", "Hello")], [], "account", "other")))).status).toBe(400);
   expect(whatsAppState(await readDatabase()).incoming).toHaveLength(0);
+  expect(whatsAppState(await readDatabase()).lastVerifiedWebhook).toBeUndefined();
+});
+
+it("records verified webhook receipt and does not carry it across credential changes", async () => {
+  vi.stubEnv("WHATSAPP_ACCESS_TOKEN", "");
+  const cookie = `${SESSION_COOKIE}=${signSession({ email: "user@example.com", name: "Test", role: "admin" })}`;
+  const status = async () => (await connectionStatus(new NextRequest("http://localhost/api/admin/whatsapp/connection", { headers: { cookie } }), undefined)).json();
+  expect((await status()).webhook.status).toBe("not_verified");
+  expect((await POST(signedRequest({ object: "whatsapp_business_account", entry: [{ id: "account", changes: [] }] }))).status).toBe(200);
+  expect((await status()).webhook.status).toBe("not_verified");
+  expect((await POST(signedRequest(payload([message("receipt", "Hello")])))).status).toBe(200);
+  const received = await status();
+  expect(received.webhook.status).toBe("received");
+  expect(received.webhook.lastReceivedAt).toEqual(expect.any(String));
+  expect(JSON.stringify(received)).not.toContain(secret);
+  vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "changed");
+  expect((await status()).webhook.status).toBe("not_verified");
+  vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "sender"); vi.stubEnv("WHATSAPP_APP_SECRET", "different-secret");
+  expect((await status()).webhook.status).toBe("not_verified");
 });
 
 it("confirms only requested scopes and honors repeated and phone-less opt-outs", async () => {
@@ -79,7 +99,7 @@ it("limits inbox access to admissions administrators", async () => {
 
 it("restricts audience and template data to administrators", async () => {
   const request = (path: string, role?: string) => new NextRequest(`http://localhost/api/admin/whatsapp/${path}`, { headers: role ? { cookie: `${SESSION_COOKIE}=${signSession({ email: "user@example.com", name: "Test", role })}` } : {} });
-  for (const [handler, path] of [[adminAudience, "audience"], [adminTemplates, "templates"]] as const) {
+  for (const [handler, path] of [[adminAudience, "audience"], [adminTemplates, "templates"], [connectionStatus, "connection"]] as const) {
     expect((await handler(request(path), undefined)).status).toBe(401);
     expect((await handler(request(path, "entrance_staff"), undefined)).status).toBe(403);
     expect((await handler(request(path, "admin"), undefined)).status).toBe(200);

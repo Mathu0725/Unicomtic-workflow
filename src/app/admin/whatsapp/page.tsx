@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Headphones, MessageCircle, RefreshCw, Search, UserRound } from "lucide-react";
 import { api } from "@/lib/client/api";
 import { WhatsAppAudience, WhatsAppTemplates, WhatsAppAutomations } from "@/components/whatsapp-center-tools";
+import WhatsAppConnectionStatus from "@/components/whatsapp-connection";
 
 type Message = { id: string; at: string; type: string; text?: string; replyToMessageId?: string };
 type Conversation = { id: string; phone?: string; bsuid?: string; displayName?: string; lastMessage: Message; unreadCount: number; messages: Message[] };
@@ -45,7 +46,6 @@ function WhatsAppInbox() {
       <div><p className="text-xs font-bold uppercase tracking-widest text-emerald-700">Customer conversations</p><h1 className="mt-1 text-2xl font-bold text-slate-900">WhatsApp Center</h1><p className="mt-1 text-sm text-slate-500">Your incoming WhatsApp messages in one place.</p></div>
       <button onClick={() => void load()} type="button" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><RefreshCw className="h-4 w-4" /> Refresh</button>
     </div>
-    {data && !data.configured && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"><strong>Setup needed:</strong> Add the Meta App Secret, WhatsApp Business Account ID and Phone Number ID to your deployment, then subscribe to the messages webhook. Credentials being present does not confirm the connection.</div>}
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     <div className="flex h-[min(700px,calc(100dvh-220px))] min-h-[440px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <section aria-label="Conversations" className={`${selectedId ? "hidden md:flex" : "flex"} w-full shrink-0 flex-col border-r border-slate-200 md:w-[340px] lg:w-[390px]`}>
@@ -63,5 +63,5 @@ function WhatsAppInbox() {
 
 export default function WhatsAppPage() {
   const [tab, setTab] = useState<"inbox" | "templates" | "audience" | "automations">("inbox");
-  return <div className="space-y-4"><nav aria-label="WhatsApp Center sections" className="flex flex-wrap gap-2">{([ ["inbox", "Inbox"], ["templates", "Templates"], ["audience", "Audience"], ["automations", "Automations"] ] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === id ? "bg-emerald-700 text-white" : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>)}</nav>{tab === "inbox" ? <WhatsAppInbox /> : tab === "templates" ? <WhatsAppTemplates /> : tab === "audience" ? <WhatsAppAudience /> : <WhatsAppAutomations />}</div>;
+  return <div className="space-y-4"><WhatsAppConnectionStatus /><nav aria-label="WhatsApp Center sections" className="flex flex-wrap gap-2">{([ ["inbox", "Inbox"], ["templates", "Templates"], ["audience", "Audience"], ["automations", "Automations"] ] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === id ? "bg-emerald-700 text-white" : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>)}</nav>{tab === "inbox" ? <WhatsAppInbox /> : tab === "templates" ? <WhatsAppTemplates /> : tab === "audience" ? <WhatsAppAudience /> : <WhatsAppAutomations />}</div>;
 }

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { transaction } from "@/lib/data/repository";
-import { applyWhatsAppWebhook, validWhatsAppSignature, validateWhatsAppWebhook } from "@/lib/whatsapp/webhook";
+import { applyWhatsAppWebhook, validWhatsAppSignature, validateWhatsAppWebhook, whatsappWebhookFingerprint } from "@/lib/whatsapp/webhook";
+import { whatsAppState } from "@/lib/whatsapp/consent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,7 +43,12 @@ export async function POST(req: Request) {
   let payload: unknown;
   try { payload = JSON.parse(bytes.toString("utf8")); } catch { return new Response("Invalid JSON", { status: 400 }); }
   if (!validateWhatsAppWebhook(payload, accountId, senderId)) return new Response("Invalid account", { status: 400 });
-  try { await transaction(db => applyWhatsAppWebhook(db, payload), { maxConflictRetries: 8 }); }
+  // Empty changes do not prove that the configured phone's messages field was delivered.
+  const hasPhoneEvent = (payload as { entry: { changes: unknown[] }[] }).entry.some(entry => entry.changes.length > 0);
+  try { await transaction(db => {
+    applyWhatsAppWebhook(db, payload);
+    if (hasPhoneEvent) whatsAppState(db).lastVerifiedWebhook = { fingerprint: whatsappWebhookFingerprint(secret, accountId, senderId), at: new Date().toISOString() };
+  }, { maxConflictRetries: 8 }); }
   catch { return new Response("Temporarily unavailable", { status: 503 }); }
   return new Response("OK", { status: 200 });
 }

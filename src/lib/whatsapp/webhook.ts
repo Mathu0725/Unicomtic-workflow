@@ -9,6 +9,11 @@ export function validWhatsAppSignature(bytes: Buffer, signature: string | null, 
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+/** Bind historic receipt evidence to the configured sender and app secret without storing the secret. */
+export function whatsappWebhookFingerprint(secret: string, accountId: string, senderId: string): string {
+  return createHmac("sha256", secret).update(JSON.stringify([accountId, senderId])).digest("hex");
+}
+
 function timestamp(value: unknown): string | undefined {
   const seconds = Number(value), ms = seconds * 1000;
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() + 300000 ? new Date(ms).toISOString() : undefined;
