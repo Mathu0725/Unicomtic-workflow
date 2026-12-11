@@ -62,7 +62,7 @@ export function applyWhatsAppWebhook(db: DatabaseStore, payload: any, now = new 
       const rawText = msg.type === "text" ? msg.text?.body : msg.type === "button" ? (msg.button?.payload || msg.button?.text) : msg.type === "interactive" ? (msg.interactive?.button_reply?.id || msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.id) : undefined;
       const text = typeof rawText === "string" ? rawText.slice(0, 4096) : undefined;
       const replyTo = record(msg.context)?.id;
-      state.incoming.push({ id: msg.id, contactId: contact.id, at, type: String(msg.type || "unknown").slice(0, 50), text, replyToMessageId: typeof replyTo === "string" ? replyTo.slice(0, 256) : undefined });
+      state.incoming.push({ id: msg.id, contactId: contact.id, at, receivedAt, type: String(msg.type || "unknown").slice(0, 50), text, replyToMessageId: typeof replyTo === "string" ? replyTo.slice(0, 256) : undefined });
       const command = text?.trim().toLowerCase().replace(/_/g, " ");
       if (command) {
         // A verified BSUID-only opt-out must block future sends too. A previously
