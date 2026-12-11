@@ -1,6 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseStore } from "../data/store";
 import { confirmRequestedConsent, revokeWhatsAppConsent, whatsAppState } from "./consent";
+import { wakeWhatsAppConsentJobs } from "./automation";
 
 export function validWhatsAppSignature(bytes: Buffer, signature: string | null, secret: string): boolean {
   if (!secret || !signature || !/^sha256=[0-9a-f]{64}$/i.test(signature)) return false;
@@ -79,7 +80,7 @@ export function applyWhatsAppWebhook(db: DatabaseStore, payload: any, now = new 
           if (phone && phone !== blockedPhone) revokeWhatsAppConsent(state, phone, ["updates"], receivedAt, "whatsapp", bsuid);
         }
         // Never confirm consent using a phone inferred from a BSUID-only event.
-        else if (command === "start" && verifiedAt && !identityConflict && phone && contact.phone === phone) confirmRequestedConsent(state, phone, verifiedAt, bsuid);
+        else if (command === "start" && verifiedAt && !identityConflict && phone && contact.phone === phone) { confirmRequestedConsent(state, phone, verifiedAt, bsuid); wakeWhatsAppConsentJobs(state, phone, now.getTime()); }
       }
     }
     for (const raw of array(value.statuses)) {

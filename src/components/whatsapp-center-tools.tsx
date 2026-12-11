@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client/api";
 import type { MetaTemplate } from "@/lib/whatsapp/templates";
 import { WhatsAppTestMessage } from "@/components/whatsapp-send";
+import WhatsAppAutomationsPanel from "@/components/whatsapp-automations";
 
 const selectClass = "mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700";
 const panelClass = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm";
@@ -87,5 +88,5 @@ export function WhatsAppAudience() {
 }
 
 export function WhatsAppAutomations() {
-  return <div className="space-y-4"><div><h1 className="text-2xl font-bold text-slate-900">Automations</h1><p className="mt-1 text-sm text-slate-500">Automatic WhatsApp messages are not active.</p></div><div className={panelClass}><p className="mb-4 text-sm text-slate-600">Automation setup is still being built. Nothing will be sent automatically from this screen.</p>{["Registration confirmation", "Application reminder", "Workshop confirmation", "Workshop reminder", "Intake announcements"].map(name => <div key={name} className="flex items-center justify-between border-t border-slate-100 py-3 text-sm"><span className="font-medium text-slate-700">{name}</span><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-500">OFF</span></div>)}</div></div>;
+  return <WhatsAppAutomationsPanel />;
 }

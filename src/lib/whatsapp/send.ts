@@ -21,7 +21,7 @@ function optedOut(state: WhatsAppState, phone: string, bsuid: string | undefined
   return phoneEvent?.action === "revoked" || identityEvent?.action === "revoked";
 }
 
-function templatePayload(template: MetaTemplate, parameters: string[]) {
+export function templatePayload(template: MetaTemplate, parameters: string[]) {
   if (template.status !== "APPROVED" || !["UTILITY", "MARKETING"].includes(template.category)) throw new AppError("WHATSAPP_TEMPLATE_UNAVAILABLE", "Select an approved utility or marketing template.", 400);
   if (!/^[a-z0-9_]{1,128}$/.test(template.name) || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(template.language)) throw new AppError("WHATSAPP_TEMPLATE_UNSUPPORTED", "This template cannot be used for a test yet.", 400);
   const bodies = template.components.filter(component => component.type.toUpperCase() === "BODY");

@@ -19,6 +19,7 @@ import { queueWorkshopConfirmation } from "../workshops/notifications";
 import { workshopConfirmation } from "../workshops/confirmation";
 import type { WorkshopBooking } from "../data/types";
 import { GOOGLE_FORM_IMPORT_SOURCE } from "./imported-registration";
+import { queueWhatsAppBooking, queueWhatsAppRegistration } from "../whatsapp/automation";
 export const escaped = (value: any) => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 export const normalizeEmail = (value: any) => String(value || "").trim().toLowerCase();
 export const normalizeNic = (value: any) => String(value || "").replace(/\s/g, "").toUpperCase();
@@ -67,6 +68,7 @@ export function registrationFor(student: Student, campaignId?: string, allowExis
     }
     const reg: Registration = { id: randomUUID(), student_id: student.id, campaign_id: campaign.id, reference_no: reference("REG"), terms_accepted: true, terms_version: db.settings.termsVersion, terms_accepted_at: now(), source: "admissions_portal", status: campaign.auto_invite_applications ? "invited" : "registered", created_at: now() };
     db.registrations.push(reg);
+    queueWhatsAppRegistration(db, student, reg);
     audit("STUDENT_REGISTERED", "registrations", reg.id, { referenceNo: reg.reference_no });
     return reg;
 }
@@ -112,6 +114,7 @@ export function bookWorkshop(workshopId: string | undefined, student: Student, r
         throw new RequestError("This workshop is full. Select another workshop.", 409, { code: "WORKSHOP_FULL", action: "refresh_workshops" });
     const booking: WorkshopBooking = { id: randomUUID(), workshop_id: workshopId, student_id: student.id, registration_id: reg.id, status: "confirmed", created_at: now() };
     db.workshopBookings.push(booking);
+    queueWhatsAppBooking(db, student, reg, booking);
     audit("WORKSHOP_BOOKED", "workshop_bookings", booking.id, { workshopId, registrationId: reg.id });
     queueWorkshopBooking(db,booking.id);
     queueWorkshopConfirmation(db, booking);
