@@ -45,6 +45,8 @@ export default function RegisterPage() {
     resolver: zodResolver(registrationSchema),
     defaultValues: {
       termsAccepted: false,
+      whatsappUpdates: false,
+      whatsappMarketing: false,
       termsVersion: "v1.0",
       gender: "Male",
       district: "Colombo",
@@ -52,7 +54,7 @@ export default function RegisterPage() {
   });
   const draft = useFormDraft("admissions_registration_draft", watch, reset, getValues);
   useEffect(() => { api("/api/settings").then(result => { setPolicy(result.settings); setValue("termsVersion", result.settings.termsVersion); }).catch(e => setServerError(e.message)); }, [setValue]);
-  const accepted = (result: any) => { draft.clear(); router.push(`/register/confirmation?ref=${encodeURIComponent(result.referenceNo)}&name=${encodeURIComponent(result.studentName)}&district=${encodeURIComponent(result.district)}&autoInvited=${result.autoInvited ? "true" : "false"}`); };
+  const accepted = (result: any) => { draft.clear(); router.push(`/register/confirmation?ref=${encodeURIComponent(result.referenceNo)}&name=${encodeURIComponent(result.studentName)}&district=${encodeURIComponent(result.district)}&autoInvited=${result.autoInvited ? "true" : "false"}&whatsappConsent=${result.whatsappConsentRequested ? "true" : "false"}`); };
 
   const onSubmit = async (data: RegistrationFormData) => {
     setIsSubmitting(true);
@@ -337,6 +339,14 @@ export default function RegisterPage() {
                 </div>
               </div>
             </div>
+
+            <fieldset className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+              <legend className="px-1 text-sm font-bold text-slate-900">Optional WhatsApp messages</legend>
+              <p className="text-xs leading-5 text-slate-600">Choose the messages you want. To confirm ownership, after submitting send <strong>START</strong> from the WhatsApp number you entered to Unicom TIC on <a className="font-semibold text-emerald-800 underline" href="https://wa.me/94740967346?text=START" target="_blank" rel="noopener noreferrer">+94 74 096 7346</a>. You can send STOP there at any time.</p>
+              <label className="flex items-start gap-3 text-sm text-slate-700"><input {...register("whatsappUpdates")} type="checkbox" className="mt-1 h-4 w-4 accent-emerald-700" /><span>I agree to receive admissions and workshop updates on WhatsApp.</span></label>
+              <label className="flex items-start gap-3 text-sm text-slate-700"><input {...register("whatsappMarketing")} type="checkbox" className="mt-1 h-4 w-4 accent-emerald-700" /><span>I agree to receive promotional messages and intake announcements on WhatsApp.</span></label>
+              <p className="text-xs text-slate-500">Both choices are optional. Enter your WhatsApp number above if you select either option.</p>
+            </fieldset>
 
             {/* Section 3: Terms and Acceptance */}
             <div className="pt-2">

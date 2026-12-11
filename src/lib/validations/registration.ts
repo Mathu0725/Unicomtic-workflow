@@ -28,6 +28,8 @@ export const registrationSchema = z.object({
     .regex(phoneRegex, "Please enter a valid WhatsApp number")
     .optional()
     .or(z.literal("")),
+  whatsappUpdates: z.boolean().optional(),
+  whatsappMarketing: z.boolean().optional(),
   nic: z
     .string()
     .regex(nicRegex, "Please enter a valid Sri Lankan NIC (9 digits + V/X or 12 digits)"),
@@ -49,6 +51,9 @@ export const registrationSchema = z.object({
     message: "You must accept the Terms and Conditions to proceed",
   }),
   termsVersion: z.string().default("v1.0"),
+}).refine((data) => !(data.whatsappUpdates || data.whatsappMarketing) || Boolean(data.whatsapp), {
+  path: ["whatsapp"],
+  message: "Enter your WhatsApp number to request WhatsApp messages.",
 });
 
 export type RegistrationFormData = z.infer<typeof registrationSchema>;

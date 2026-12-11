@@ -8,6 +8,8 @@ import { GET as adminInbox, POST as updateInbox } from "../../src/app/api/admin/
 import { GET as adminAudience } from "../../src/app/api/admin/whatsapp/audience/route";
 import { GET as adminTemplates, POST as submitTemplate } from "../../src/app/api/admin/whatsapp/templates/route";
 import { GET as connectionStatus } from "../../src/app/api/admin/whatsapp/connection/route";
+import { POST as submitRegistration } from "../../src/app/api/registrations/route";
+import { POST as submitCustomRegistration } from "../../src/app/api/forms/[slug]/route";
 import { readDatabase, transaction } from "../../src/lib/data/repository";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
 import { NextRequest } from "next/server";
@@ -75,6 +77,58 @@ it("confirms only requested scopes and honors repeated and phone-less opt-outs",
   expect(state.consentEvents.filter(e => e.action === "revoked")).toHaveLength(2);
   expect((await POST(signedRequest(start))).status).toBe(200);
   expect(hasWhatsAppConsent(whatsAppState(await readDatabase()), "94771234567", "updates", "LK.account1")).toBe(false);
+});
+
+it("records only explicitly selected registration consent and confirms it from the same WhatsApp account", async () => {
+  const termsVersion = (await readDatabase()).settings.termsVersion;
+  const data = { fullName: "Test Student", nameWithInitials: "T Student", email: "student@example.com", phone: "0771234567", whatsapp: "0771234567", nic: "200112304567", gender: "Other", dob: "2001-05-12", district: "Colombo", address: "Test Road Colombo", termsAccepted: true, termsVersion, whatsappUpdates: true, whatsappMarketing: false };
+  const request = (body: unknown) => new NextRequest("http://localhost/api/registrations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  expect((await submitRegistration(request({ ...data, whatsapp: "" }), undefined)).status).toBe(400);
+  expect(whatsAppState(await readDatabase()).consentEvents).toHaveLength(0);
+  const response = await submitRegistration(request(data), undefined);
+  expect(response.status).toBe(200);
+  expect((await response.json()).whatsappConsentRequested).toBe(true);
+  let state = whatsAppState(await readDatabase());
+  expect(state.consentEvents).toHaveLength(1);
+  expect(state.consentEvents[0]).toMatchObject({ phone: "94771234567", scope: "updates", action: "requested", source: "registration" });
+  expect(hasWhatsAppConsent(state, "94771234567", "updates")).toBe(false);
+  const futureSecond = String(Math.floor(Date.now() / 1000) + 1);
+  expect((await POST(signedRequest(payload([message("registration-start", "START", { timestamp: futureSecond })])))).status).toBe(200);
+  state = whatsAppState(await readDatabase());
+  expect(hasWhatsAppConsent(state, "94771234567", "updates", "LK.account1")).toBe(true);
+  expect(hasWhatsAppConsent(state, "94771234567", "marketing", "LK.account1")).toBe(false);
+  expect((await POST(signedRequest(payload([message("registration-stop", "STOP")])))).status).toBe(200);
+  expect(hasWhatsAppConsent(whatsAppState(await readDatabase()), "94771234567", "updates", "LK.account1")).toBe(false);
+});
+
+it("records explicit consent on a published registration form using its visible mapped number", async () => {
+  await transaction(db => {
+    const form = db.customForms.find(item => item.id === "form-reg-2025")!;
+    form.fields = [
+      { id: "fullName", type: "text", label: "Name", required: true },
+      { id: "nic", type: "nic", label: "NIC", required: true },
+      { id: "email", type: "email", label: "Email", required: true },
+      { id: "phone", type: "phone", label: "Phone", required: true },
+      { id: "wa_number", systemKey: "whatsapp", type: "phone", label: "WhatsApp", required: false },
+      { id: "terms", type: "terms", label: "Terms", required: true },
+    ];
+  });
+  const form = (await readDatabase()).customForms.find(item => item.id === "form-reg-2025")!;
+  const url = `http://localhost/api/forms/${form.slug}`;
+  const data = { fullName: "Form Student", nic: "200012345601", email: "form-student@example.com", phone: "0771234501", wa_number: "0771234567", terms: true };
+  const request = (body: unknown) => new NextRequest(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const context = { params: Promise.resolve({ slug: form.slug }) };
+  const choices = { updates: false, marketing: true };
+  expect((await submitCustomRegistration(request({ data, whatsappConsent: choices }), context)).status).toBe(409);
+  expect((await submitCustomRegistration(request({ data: { ...data, wa_number: "" }, whatsappConsent: choices, expectedFormVersion: form.updated_at }), context)).status).toBe(400);
+  expect(whatsAppState(await readDatabase()).consentEvents).toHaveLength(0);
+  const response = await submitCustomRegistration(request({ data, whatsappConsent: choices, expectedFormVersion: form.updated_at }), context);
+  expect(response.status).toBe(200);
+  expect((await response.json()).whatsappConsentRequested).toBe(true);
+  const state = whatsAppState(await readDatabase());
+  expect(state.consentEvents).toHaveLength(1);
+  expect(state.consentEvents[0]).toMatchObject({ phone: "94771234567", scope: "marketing", action: "requested" });
+  expect(hasWhatsAppConsent(state, "94771234567", "marketing")).toBe(false);
 });
 
 it("does not use an old START to confirm a more recent request and deduplicates status events", async () => {

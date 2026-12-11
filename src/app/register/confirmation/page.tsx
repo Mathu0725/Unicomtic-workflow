@@ -11,6 +11,7 @@ function ConfirmationContent() {
   const name = searchParams.get("name") || "Student";
   const district = searchParams.get("district") || "Sri Lanka";
   const autoInvited = searchParams.get("autoInvited") === "true";
+  const whatsappConsent = searchParams.get("whatsappConsent") === "true";
 
   const [copied, setCopied] = useState(false);
 
@@ -69,6 +70,7 @@ function ConfirmationContent() {
             <p>&bull; Your registration is saved. A confirmation email is queued for your registered address.</p>
             <p>&bull; Keep your NIC and Registration Reference ready when attending the Orientation Workshop.</p>
             <p>&bull; You can complete your formal educational application right now or return later using your reference.</p>
+            {whatsappConsent && <p>&bull; To confirm your WhatsApp choices, send <strong>START</strong> from your registered WhatsApp number to <a className="font-semibold text-emerald-800 underline" href="https://wa.me/94740967346?text=START" target="_blank" rel="noopener noreferrer">+94 74 096 7346</a>. You can send STOP at any time.</p>}
           </div>
 
           {/* Actions */}

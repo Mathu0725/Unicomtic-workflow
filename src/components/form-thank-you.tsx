@@ -8,6 +8,7 @@ export default function FormThankYou({
   workshop,
   preview = false,
   showSocialLinks = false,
+  whatsappConsentRequested = false,
 }: {
   message?: string;
   referenceNo?: string;
@@ -15,6 +16,7 @@ export default function FormThankYou({
   workshop?: WorkshopConfirmation | null;
   preview?: boolean;
   showSocialLinks?: boolean;
+  whatsappConsentRequested?: boolean;
 }) {
   const confirmationParts = confirmationMessageParts(message);
   return (
@@ -58,6 +60,7 @@ export default function FormThankYou({
             </p>
           </div>
         )}
+        {whatsappConsentRequested && <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-slate-700">To confirm your WhatsApp choices, send <strong>START</strong> from the number you entered to <a className="font-semibold text-emerald-800 underline" href="https://wa.me/94740967346?text=START" target="_blank" rel="noopener noreferrer">+94 74 096 7346</a>. Send STOP at any time to opt out.</div>}
         {showSocialLinks && (
           <div className="mt-6 rounded-xl border border-sky-200 bg-sky-50 p-4">
             <h2 className="text-sm font-bold text-slate-900">

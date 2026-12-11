@@ -39,6 +39,8 @@ export default function PublicCustomFormPage() {
   const [refreshing, setRefreshing] = useState(false);
   const refreshRequest = useRef<AbortController | null>(null);
   const [formData, setFormData] = useState<Record<string, any>>({});
+  const [whatsappUpdates, setWhatsappUpdates] = useState(false);
+  const [whatsappMarketing, setWhatsappMarketing] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
@@ -49,12 +51,15 @@ export default function PublicCustomFormPage() {
     confirmationMessage?: string;
     redirectUrl?: string;
     workshop?: WorkshopConfirmation | null;
+    whatsappConsentRequested?: boolean;
   } | null>(null);
   const submissionInFlight = useRef(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [draftError, setDraftError] = useState("");
   const [availabilityError, setAvailabilityError] = useState("");
+
+  useEffect(() => { setWhatsappUpdates(false); setWhatsappMarketing(false); }, [slug, form?.version]);
 
   useEffect(() => {
     if (!form?.workshopEnabled || submitted) return;
@@ -275,6 +280,8 @@ export default function PublicCustomFormPage() {
     if (form) {
       const defaults = defaultFormAnswers(form.fields);
       setFormData(defaults);
+      setWhatsappUpdates(false);
+      setWhatsappMarketing(false);
       setDocumentReset((attempt) => attempt + 1);
       setDraftRestored(false);
       setLastSaved(null);
@@ -321,6 +328,7 @@ export default function PublicCustomFormPage() {
     try {
       const res = await submitRequest(`/api/forms/${slug}`, {
         data: formData,
+        whatsappConsent: form.type === "registration" && (form.fields as FormField[]).filter(field => visible.has(field.id) && (field.systemKey === "whatsapp" || field.id === "whatsapp")).length === 1 ? { updates: whatsappUpdates, marketing: whatsappMarketing } : undefined,
         workshopId: form.workshopEnabled
           ? formData.workshopId || undefined
           : undefined,
@@ -413,6 +421,7 @@ export default function PublicCustomFormPage() {
         referenceNo={submitted.referenceNo}
         redirectUrl={submitted.redirectUrl}
         workshop={submitted.workshop}
+        whatsappConsentRequested={submitted.whatsappConsentRequested}
         showSocialLinks={form.type === "registration" || form.type === "application"}
       />
     );
@@ -570,6 +579,16 @@ export default function PublicCustomFormPage() {
                   </div>
                 ))}
             </div>
+
+            {form.type === "registration" && (form.fields as FormField[]).filter(field => visibleFormFields(form.fields, formData).has(field.id) && (field.systemKey === "whatsapp" || field.id === "whatsapp")).length === 1 && (
+              <fieldset className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                <legend className="px-1 text-sm font-bold text-slate-900">Optional WhatsApp messages</legend>
+                <p className="text-xs leading-5 text-slate-600">After submitting, confirm your choices by sending <strong>START</strong> from your WhatsApp number to <a className="font-semibold text-emerald-800 underline" href="https://wa.me/94740967346?text=START" target="_blank" rel="noopener noreferrer">+94 74 096 7346</a>. You can send STOP at any time.</p>
+                <label className="flex items-start gap-3 text-sm text-slate-700"><input type="checkbox" checked={whatsappUpdates} onChange={event => setWhatsappUpdates(event.target.checked)} className="mt-1 h-4 w-4 accent-emerald-700" /><span>I agree to receive admissions and workshop updates on WhatsApp.</span></label>
+                <label className="flex items-start gap-3 text-sm text-slate-700"><input type="checkbox" checked={whatsappMarketing} onChange={event => setWhatsappMarketing(event.target.checked)} className="mt-1 h-4 w-4 accent-emerald-700" /><span>I agree to receive promotional messages and intake announcements on WhatsApp.</span></label>
+                <p className="text-xs text-slate-500">Both choices are optional. Enter your WhatsApp number above if you select either option.</p>
+              </fieldset>
+            )}
 
             {availabilityError && (
               <p role="status" className="text-sm text-amber-800">

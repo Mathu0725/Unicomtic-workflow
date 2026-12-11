@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { route, RequestError } from "@/lib/http";
 import { getDb } from "@/lib/data/store";
-import { availableWorkshops, submitCustomForm } from "@/lib/admissions/service";
+import { availableWorkshops, submitCustomForm, normalizePhone } from "@/lib/admissions/service";
 import { hasDriveAccess } from "@/lib/google/oauth";
 import { CANDIDATE_COOKIE, requireCandidateAccess, requireFormAccess } from "@/lib/security/candidate-access";
 import { documentAnswer } from "@/lib/documents/receipts";
@@ -11,7 +11,9 @@ import {
   resolveFormMessages,
 } from "@/lib/forms/messages";
 import { cleanRichText } from "@/lib/forms/rich-text";
-import { formAvailabilityProblem } from "@/lib/forms/field-rules";
+import { formAvailabilityProblem, visibleFormFields } from "@/lib/forms/field-rules";
+import { phoneRegex } from "@/lib/validations/registration";
+import { requestWhatsAppConsent } from "@/lib/whatsapp/consent";
 import { candidateSessionAllowsForm, formRequiresCandidateAccess } from "@/lib/forms/access";
 import { GOOGLE_FORM_IMPORT_SOURCE } from "@/lib/admissions/imported-registration";
 export const dynamic = "force-dynamic";
@@ -113,6 +115,19 @@ export const POST = route(
       );
     if (!body.data || typeof body.data !== "object" || Array.isArray(body.data))
       throw new RequestError("Invalid submission.");
+    const choices = body.whatsappConsent;
+    if (choices !== undefined && (!choices || typeof choices !== "object" || Array.isArray(choices) || typeof choices.updates !== "boolean" || typeof choices.marketing !== "boolean"))
+      throw new RequestError("Invalid WhatsApp message choices.");
+    const wantsWhatsApp = choices?.updates === true || choices?.marketing === true;
+    let consentPhone = "";
+    if (wantsWhatsApp) {
+      const visible = visibleFormFields(form.fields, body.data);
+      const phoneFields = form.fields.filter(field => visible.has(field.id) && (field.systemKey === "whatsapp" || field.id === "whatsapp"));
+      if (form.type !== "registration" || body.expectedFormVersion !== form.updated_at || phoneFields.length !== 1)
+        throw new RequestError("Refresh the registration form before choosing WhatsApp messages.", 409);
+      consentPhone = normalizePhone(body.data[phoneFields[0].id]);
+      if (!phoneRegex.test(consentPhone)) throw new RequestError("Enter a valid WhatsApp number to request WhatsApp messages.", 400, { errors: { [phoneFields[0].id]: "Enter a valid WhatsApp number." } });
+    }
     let access = formRequiresCandidateAccess(form)
       ? requireFormAccess(getDb(), req, form)
       : undefined;
@@ -138,6 +153,10 @@ export const POST = route(
       workshopId: body.workshopId,
       verifiedStudentId: access?.student.id,
     });
+    if (wantsWhatsApp) {
+      if (!result.submission.student_id) throw new RequestError("Registration identity is unavailable.", 500);
+      requestWhatsAppConsent(getDb(), { phone: consentPhone, studentId: result.submission.student_id, submissionId: result.submission.id, updates: choices.updates, marketing: choices.marketing });
+    }
     if (access && result.submission.student_id !== access.student.id)
       throw new RequestError(
         "Use the details of the candidate verified by this email link.",
@@ -151,6 +170,7 @@ export const POST = route(
         "Your response is saved. Email and Google Sheets updates are queued and tracked.",
       confirmationMessage: form.confirmation_message,
       workshop: result.submission.workshop_snapshot || null,
+      whatsappConsentRequested: wantsWhatsApp,
       redirectUrl: form.redirect_url || null,
     });
   },
