@@ -2,7 +2,7 @@ import { AppError } from "../errors/app-error";
 
 // Pin the API and never accept an arbitrary provider URL or paging link.
 const API_VERSION = "v27.0";
-export type MetaTemplate = { id: string; name: string; language: string; category: string; status: string; components: { type: string; format?: string; text?: string; buttons?: { type: string; text: string }[] }[] };
+export type MetaTemplate = { id: string; name: string; language: string; category: string; status: string; components: { type: string; format?: string; text?: string; buttons?: { type: string; text: string; url?: string }[] }[] };
 const shortString = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : "";
 
 export async function listMetaTemplates(): Promise<{ configured: boolean; templates: MetaTemplate[]; truncated: boolean }> {
@@ -25,7 +25,7 @@ export async function listMetaTemplates(): Promise<{ configured: boolean; templa
     if (!Array.isArray(payload?.data)) throw new AppError("WHATSAPP_META_RESPONSE", "Meta returned an invalid response.", 502);
     for (const item of payload.data) {
       if (!item || typeof item !== "object" || typeof item.id !== "string" || typeof item.name !== "string") continue;
-      templates.push({ id: shortString(item.id, 128), name: shortString(item.name, 512), language: shortString(item.language, 40), category: shortString(item.category, 40), status: shortString(item.status, 40), components: Array.isArray(item.components) ? item.components.slice(0, 12).map((component: any) => ({ type: shortString(component?.type, 40), format: shortString(component?.format, 40), text: shortString(component?.text, 2048), buttons: Array.isArray(component?.buttons) ? component.buttons.slice(0, 10).map((button: any) => ({ type: shortString(button?.type, 40), text: shortString(button?.text, 80) })) : undefined })) : [] });
+      templates.push({ id: shortString(item.id, 128), name: shortString(item.name, 512), language: shortString(item.language, 40), category: shortString(item.category, 40), status: shortString(item.status, 40), components: Array.isArray(item.components) ? item.components.slice(0, 12).map((component: any) => ({ type: shortString(component?.type, 40), format: shortString(component?.format, 40), text: shortString(component?.text, 2048), buttons: Array.isArray(component?.buttons) ? component.buttons.slice(0, 10).map((button: any) => ({ type: shortString(button?.type, 40), text: shortString(button?.text, 80), ...(typeof button?.url === "string" ? { url: shortString(button.url, 2048) } : {}) })) : undefined })) : [] });
     }
     const next = payload.paging?.next, cursor = payload.paging?.cursors?.after;
     if (!next) return { configured: true, templates, truncated: false };

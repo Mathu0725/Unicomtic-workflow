@@ -6,7 +6,8 @@ import { AppError } from "../errors/app-error";
 import { recordEvent } from "../observability/logger";
 import { runSmsQueue, smsWorkerHasWork } from "../sms/worker";
 import { smsState } from "../sms/core";
-import { runWhatsAppAutomation, whatsAppWorkerHasWork } from "../whatsapp/automation-worker";
+import { runWhatsAppAutomation, whatsAppWorkDue } from "../whatsapp/automation-worker";
+import { runWhatsAppCampaign } from "../whatsapp/campaign-worker";
 
 export async function runScheduledQueue() {
     const id = randomUUID(), started = Date.now();
@@ -15,7 +16,9 @@ export async function runScheduledQueue() {
         recordEvent("SMS_WORKER_FAILED", { status: 503 });
         try { await transaction(db => { smsState(db).lastWorkerErrorAt = new Date().toISOString(); }, { maxConflictRetries: 3 }); } catch { /* The database itself may be unavailable. */ }
     }
-    try { if (await whatsAppWorkerHasWork()) await runWhatsAppAutomation(); } catch { recordEvent("WHATSAPP_WORKER_FAILED", { status: 503 }); }
+    const due = await whatsAppWorkDue();
+    try { if (due.automation) await runWhatsAppAutomation(); } catch { recordEvent("WHATSAPP_WORKER_FAILED", { status: 503 }); }
+    try { if (due.campaign) await runWhatsAppCampaign(); } catch { recordEvent("WHATSAPP_CAMPAIGN_WORKER_FAILED", { status: 503 }); }
     const fastPath = await tryIdleQueueWorkerTick();
     if (fastPath === "already_running") return { skipped: true, reason: "already_running", sent: 0, failed: 0, processed: 0, batches: 0 };
     if (fastPath === "idle") return { skipped: false, sent: 0, failed: 0, processed: 0, batches: 0 };

@@ -1,0 +1,3 @@
+import { z } from "zod";
+
+export const whatsAppAudienceFilters = z.object({ scope: z.enum(["updates", "marketing"]).default("updates"), intake: z.string().max(128).default(""), district: z.string().max(100).default(""), registrationStatus: z.enum(["", "registered", "invited", "applied", "cancelled"]).default(""), applicationStatus: z.enum(["", "none", "invited", "started", "submitted", "under_review", "approved", "rejected", "withdrawn"]).default(""), workshop: z.string().max(128).default(""), bookingStatus: z.enum(["", "booked", "unbooked"]).default(""), attendance: z.enum(["", "attended", "absent", "late", "excused"]).default("") });

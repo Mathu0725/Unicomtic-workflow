@@ -20,7 +20,7 @@ export const GET = route(async () => {
         const rank = ["sent", "delivered", "read"];
         const best = delivery.reduce((result, event) => rank.indexOf(event.status) > rank.indexOf(result) ? event.status : result, "");
         const status = best === "read" || best === "delivered" ? best : delivery.some(event => event.status === "failed") ? "failed" : best || (message.status === "sending" && Date.now() - Date.parse(message.createdAt) > 30000 ? "uncertain" : message.status);
-        return { id: message.requestId, at: message.createdAt, orderAt: message.createdAt, type: message.kind, text: message.text, direction: "outbound" as const, status };
+        return { id: message.requestId, at: message.createdAt, orderAt: message.createdAt, type: message.kind, text: message.text, mediaId: message.mediaId, direction: "outbound" as const, status };
       }),
     ].sort((a, b) => a.orderAt.localeCompare(b.orderAt) || a.id.localeCompare(b.id));
     const latest = messages[messages.length - 1];

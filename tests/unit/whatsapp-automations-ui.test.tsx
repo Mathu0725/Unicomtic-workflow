@@ -12,7 +12,7 @@ it("shows all automations off by default", async () => {
   render(<WhatsAppAutomationsPanel />);
   expect(await screen.findByText("Registration confirmation")).toBeTruthy();
   expect(screen.getAllByText("OFF")).toHaveLength(4);
-  expect(screen.getByText(/Campaign scheduling is still being built/)).toBeTruthy();
+  expect(screen.getByText(/Use Campaigns to prepare and explicitly launch/)).toBeTruthy();
   expect(screen.getByText(/not recently active/)).toBeTruthy();
 });
 

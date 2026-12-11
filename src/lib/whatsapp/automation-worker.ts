@@ -7,18 +7,20 @@ import { templatePayload } from "./send";
 import { listMetaTemplates } from "./templates";
 import { whatsappWebhookFingerprint } from "./webhook";
 
-export async function whatsAppWorkerHasWork(now = Date.now()) {
+export async function whatsAppWorkDue(now = Date.now()) {
+  const isDue = (due?: string) => !!due && (!Number.isFinite(Date.parse(due)) || Date.parse(due) <= now);
   try {
     if (storageMode() === "supabase") {
-      const { data, error } = await createAdminClient().from("platform_state").select("due:data->whatsapp->automationNextRun").eq("id", "admissions").maybeSingle();
-      if (error || !data) return true;
-      const due = (data as unknown as { due?: string }).due;
-      return !!due && (!Number.isFinite(Date.parse(due)) || Date.parse(due) <= now);
+      const { data, error } = await createAdminClient().from("platform_state").select("due:data->whatsapp->automationNextRun,campaignDue:data->whatsapp->campaignNextRun").eq("id", "admissions").maybeSingle();
+      if (error || !data) return { automation: true, campaign: true };
+      const result = data as unknown as { due?: string; campaignDue?: string };
+      return { automation: isDue(result.due), campaign: isDue(result.campaignDue) };
     }
-    const due = (await readDatabase()).whatsapp?.automationNextRun;
-    return !!due && (!Number.isFinite(Date.parse(due)) || Date.parse(due) <= now);
-  } catch { return true; }
+    const state = (await readDatabase()).whatsapp;
+    return { automation: isDue(state?.automationNextRun), campaign: isDue(state?.campaignNextRun) };
+  } catch { return { automation: true, campaign: true }; }
 }
+export async function whatsAppWorkerHasWork(now = Date.now()) { return (await whatsAppWorkDue(now)).automation; }
 
 /** Runs at most one provider call per existing worker invocation. */
 export async function runWhatsAppAutomation() {

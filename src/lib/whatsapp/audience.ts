@@ -6,7 +6,7 @@ import type { WhatsAppConsentScope } from "./types";
 export type AudienceFilters = { scope: WhatsAppConsentScope; intake: string; district: string; registrationStatus: string; applicationStatus: string; workshop: string; bookingStatus: string; attendance: string };
 
 /** Read-only campaign preview. Eligibility must be checked again when a send exists. */
-export function previewAudience(db: DatabaseStore, filters: AudienceFilters, requestedPage = 1) {
+export function matchingAudience(db: DatabaseStore, filters: AudienceFilters) {
   const state = whatsAppState(db), students = new Map(db.students.map(student => [student.id, student]));
   const contactsByPhone = new Map<string, (typeof state.contacts)[number]>();
   const latestByPhone = new Map<string, (typeof state.consentEvents)[number]>();
@@ -56,8 +56,13 @@ export function previewAudience(db: DatabaseStore, filters: AudienceFilters, req
     else if (latest?.studentId !== student.id || latest.action !== "confirmed" || identityBlock?.action === "revoked") reason = "Consent not confirmed for this student";
     return [{ id: student.id, name: student.full_name, phone: phone ? `+${phone}` : "", reference: registration.reference_no, district: student.district, intake: registration.campaign_id, eligible: !reason, reason }];
   });
+  return { rows, options: { intakes: db.campaigns.map(c => ({ id: c.id, title: c.title })), districts: [...new Set(db.students.map(s => s.district).filter(Boolean))].sort(), workshops: db.workshops.map(w => ({ id: w.id, title: w.title })) } };
+}
+
+export function previewAudience(db: DatabaseStore, filters: AudienceFilters, requestedPage = 1) {
+  const { rows, options } = matchingAudience(db, filters);
   const pageSize = 25, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const page = Math.min(pageCount, Math.max(1, Number.isSafeInteger(requestedPage) ? requestedPage : 1));
   return { total: rows.length, eligible: rows.filter(row => row.eligible).length, excluded: rows.filter(row => !row.eligible).length, page, pageSize, pageCount, rows: rows.slice((page - 1) * pageSize, page * pageSize),
-    options: { intakes: db.campaigns.map(c => ({ id: c.id, title: c.title })), districts: [...new Set(db.students.map(s => s.district).filter(Boolean))].sort(), workshops: db.workshops.map(w => ({ id: w.id, title: w.title })) } };
+    options };
 }
