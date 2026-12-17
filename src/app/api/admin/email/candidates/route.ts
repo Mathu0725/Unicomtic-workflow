@@ -36,7 +36,7 @@ export const GET = route(async req => {
   const page = Math.max(1, Math.min(100000, Number(params.get("page")) || 1)), pageSize = 20;
   const pageCandidates = filtered.slice((page - 1) * pageSize, page * pageSize);
   return NextResponse.json({ success: true, candidates: pageCandidates, total: filtered.length, page, pageSize, statuses, deliveryCounts, deliveryTemplates: candidateDeliveryOptions(db), messageTemplate: savedTemplate(db, "candidate_message"), filters: { intakes: db.campaigns.map(item => ({id:item.id,title:item.title})), forms: db.customForms.map(item => ({id:item.id,title:item.title})), workshops: db.workshops.map(item => ({id:item.id,title:item.title})) }, intakeTitles: Object.fromEntries(pageCandidates.map(candidate => [candidate.id, db.campaigns.find(campaign => campaign.id === db.registrations.find(registration => registration.id === candidate.registrationId)?.campaign_id)?.title || "Unicom TIC"])) });
-}, true);
+}, true, { readFields: ["students", "registrations", "applications", "formSubmissions", "workshopBookings", "campaigns", "customForms", "workshops", "outbox", "emailTemplates", "customEmailTemplates"] });
 
 const messageSchema = z.object({ stage: z.enum(["registration", "application"]), recordId: z.string().min(1).max(200), expectedEmail: candidateEmailSchema, subject: z.string().trim().min(1).max(250).refine(value => !/[\r\n]/.test(value), "Subject must be one line."), body: z.string().trim().min(1).max(10000), clientAttemptId: z.string().uuid() }).strict();
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]!));

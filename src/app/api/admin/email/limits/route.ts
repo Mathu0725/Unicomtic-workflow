@@ -5,7 +5,7 @@ import { getDb } from "@/lib/data/store";
 import { EMAIL_DAILY_MAX, emailBudget } from "@/lib/email/sending-budget";
 import { getSession } from "@/lib/security/session";
 export const dynamic = "force-dynamic";
-export const GET = route(async () => NextResponse.json({ success: true, budget: emailBudget(getDb()) }), true);
+export const GET = route(async () => NextResponse.json({ success: true, budget: emailBudget(getDb()) }), true, { readFields: ["integrations", "emailAccounts", "queueControl", "outbox"] });
 export const POST = route(async req => {
   const { limit } = await req.json();
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > EMAIL_DAILY_MAX) throw new RequestError(`Enter a daily limit from 1 to ${EMAIL_DAILY_MAX}.`);

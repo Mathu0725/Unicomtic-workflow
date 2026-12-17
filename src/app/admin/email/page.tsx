@@ -14,7 +14,7 @@ import EmailDeliveryActivity from "@/components/email-delivery-activity";
 import SmtpConfiguration from "@/components/smtp-configuration";
 
 export default function EmailCenterPage() {
-  const limits = useLiveData("/api/admin/email/limits", 5000);
+  const limits = useLiveData("/api/admin/email/limits", 30000);
   const [message, setMessage] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -84,6 +84,7 @@ export default function EmailCenterPage() {
               Default sender: {budget?.sender || "Checking…"} · rolling 24 hours
             </p>
           </div>
+          <button type="button" className="text-sm font-semibold text-blue-700 underline" onClick={() => void limits.reload()}>Refresh allowance</button>
           <form
             onSubmit={(event) => {
               event.preventDefault();

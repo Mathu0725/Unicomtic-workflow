@@ -10,6 +10,8 @@ type Snapshot = {
     version: number;
     data: DatabaseStore;
 };
+export type DatabaseField = keyof DatabaseStore;
+const migratedArrays = new Set(["outbox", "workshopBookings", "submissionReceipts", "policyVersions", "staffAccounts", "documentUploads", "candidateAccessAttempts", "customEmailTemplates"]);
 export function storageMode() {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     return url && !/mock|dummy|your-project/.test(url) ? "supabase" : "local";
@@ -45,7 +47,6 @@ function hydrate(data: DatabaseStore): DatabaseStore {
     if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.students) || !Array.isArray(data.registrations) || !Array.isArray(data.campaigns))
         throw new AppError("STORAGE_CORRUPT", "Admissions records need administrator attention. No data was reset.", 500, {}, false, "contact_admissions");
     const defaults = initialDatabase();
-    const migratedArrays = new Set(["outbox", "workshopBookings", "submissionReceipts", "policyVersions", "staffAccounts", "documentUploads", "candidateAccessAttempts", "customEmailTemplates"]);
     if (Object.keys(defaults).some(key => Array.isArray((defaults as any)[key]) && (!migratedArrays.has(key) || key in data) && !Array.isArray((data as any)[key])) || data.settings && (typeof data.settings.termsContent !== "string" || !Number.isSafeInteger(data.settings.version)) || data.emailTemplates && (typeof data.emailTemplates !== "object" || Array.isArray(data.emailTemplates)))
         throw new AppError("STORAGE_CORRUPT", "Admissions records need administrator attention. No data was reset.", 500, {}, false, "contact_admissions");
     return Object.assign(defaults, data, {
@@ -216,6 +217,53 @@ export async function transaction<T>(fn: (db: DatabaseStore) => Promise<T> | T, 
     }
 }
 export async function readDatabase() { return (await load()).data; }
+
+/** Fresh read-only projections; transactions always load the complete snapshot. */
+export async function readDatabaseFields(fields: readonly DatabaseField[]): Promise<DatabaseStore> {
+    const selected = [...new Set(fields)];
+    if (selected.some(field => !/^[A-Za-z][A-Za-z0-9]*$/.test(field))) throw new Error("Invalid database field");
+    let db: DatabaseStore;
+    if (storageMode() !== "supabase") db = await readDatabase();
+    else {
+        const { data, error } = await createAdminClient().from("platform_state")
+            .select(["version", ...selected.map(field => `${field}:data->${field}`)].join(","))
+            .eq("id", "admissions").maybeSingle();
+        if (error) throw new AppError("DATABASE_UNAVAILABLE", "Admissions storage is temporarily unavailable. Please retry.", 503, {}, true, "retry");
+        if (!data) {
+            if (process.env.NODE_ENV === "production" && process.env.ALLOW_DATABASE_INITIALIZE !== "true") throw new AppError("STORAGE_MISSING", "Admissions records are missing. Contact admissions.", 503);
+            db = initialDatabase();
+        } else {
+            const row = data as unknown as Record<string, unknown>;
+            if (row.version == null || !Number.isSafeInteger(Number(row.version)) || Number(row.version) < 0) throw new AppError("STORAGE_CORRUPT", "Admissions storage metadata needs administrator attention.", 500);
+            const defaults = initialDatabase();
+            const values = Object.fromEntries(selected.map(field => [field,
+                row[field] == null && migratedArrays.has(field) ? defaults[field] : row[field],
+            ]));
+            db = hydrate(Object.assign(defaults, values));
+        }
+    }
+    // Fail visibly when a handler starts depending on an undeclared field.
+    const view = Object.fromEntries(selected.map(field => [field, db[field]]));
+    return new Proxy(view, {
+        get(target, key) {
+            if (typeof key === "string" && !Object.hasOwn(target, key) && key !== "then" && key !== "toJSON")
+                throw new Error(`Database field ${key} was not selected for this read`);
+            return Reflect.get(target, key);
+        },
+        set() { throw new Error("A projected database read cannot replace fields"); },
+    }) as unknown as DatabaseStore;
+}
+
+export async function checkDatabaseConnection(): Promise<void> {
+    if (storageMode() !== "supabase") { await readDatabase(); return; }
+    const { data, error } = await createAdminClient().from("platform_state").select("version").eq("id", "admissions").maybeSingle();
+    if (error) throw new AppError("DATABASE_UNAVAILABLE", "Admissions storage is temporarily unavailable.", 503, {}, true, "retry");
+    if (!data) {
+        if (process.env.NODE_ENV === "production" && process.env.ALLOW_DATABASE_INITIALIZE !== "true") throw new AppError("STORAGE_MISSING", "Admissions records are missing.", 503);
+        return;
+    }
+    if (data.version == null || !Number.isSafeInteger(Number(data.version)) || Number(data.version) < 0) throw new AppError("STORAGE_CORRUPT", "Admissions storage metadata needs administrator attention.", 500);
+}
 
 /** Confirm a committed submission without downloading or locking the whole database. */
 export async function readSubmissionReceipt(keyHash: string): Promise<SubmissionReceipt | undefined> {

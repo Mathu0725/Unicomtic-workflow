@@ -54,7 +54,7 @@ export const GET = route(async (req) => {
         }
       : {}),
   });
-}, true);
+}, true, { readFields: req => ["integrations", "emailAccounts", "emailTemplates", ...(req.nextUrl.searchParams.has("batchId") ? ["outbox" as const] : [])] });
 export const POST = route(
   async (req) => {
     const key = req.headers.get("idempotency-key");

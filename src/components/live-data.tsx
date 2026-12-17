@@ -10,19 +10,25 @@ export function useLiveData(url: string, interval = 10000) {
     let active = true, failures = 0, inFlight: Promise<void> | null = null, timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     setData(null); setError("");
-    const load = () => {
+    const load = (manual = false) => {
       if (inFlight) return inFlight;
       clearTimeout(timer);
+      if (!manual && document.visibilityState === "hidden") return Promise.resolve();
       inFlight = (async () => {
         try { const result = await api(url, undefined, "GET", controller.signal); if (active) { setData(result); setError(""); failures = 0; } }
         catch (e: any) { if (active) { setError(e.message); failures++; } }
-        finally { inFlight = null; if (active && interval > 0) timer = setTimeout(load, Math.min(120000, interval * 2 ** Math.min(failures, 4))); }
+        finally { inFlight = null; if (active && interval > 0 && document.visibilityState !== "hidden") timer = setTimeout(() => void load(), Math.min(120000, interval * 2 ** Math.min(failures, 4))); }
       })();
       return inFlight;
     };
-    run.current = load;
+    const onVisibilityChange = () => {
+      clearTimeout(timer);
+      if (document.visibilityState !== "hidden") void load();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    run.current = () => load(true);
     void load();
-    return () => { active = false; clearTimeout(timer); controller.abort(); run.current = async () => {}; };
+    return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibilityChange); controller.abort(); run.current = async () => {}; };
   }, [url, interval]);
   return { data, error, reload, loading: !data && !error, stale: Boolean(data && error) };
 }

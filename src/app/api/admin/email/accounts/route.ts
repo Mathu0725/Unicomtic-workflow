@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { route, RequestError } from "@/lib/http";
 import { databaseContext } from "@/lib/data/store";
-import { readDatabase, transaction } from "@/lib/data/repository";
+import { readDatabase, readDatabaseFields, transaction } from "@/lib/data/repository";
 import { getSession } from "@/lib/security/session";
 import { encrypt } from "@/lib/security/secrets";
 import {
@@ -23,7 +23,7 @@ import { providerFailure } from "@/lib/errors/provider-error";
 export const dynamic = "force-dynamic";
 export const GET = route(
   async () => {
-    const db = await readDatabase();
+    const db = await readDatabaseFields(["integrations", "emailAccounts", "queueControl", "outbox"]);
     return NextResponse.json(
       {
         success: true,

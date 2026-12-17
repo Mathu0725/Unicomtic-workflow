@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { ConflictError, DatabaseBusyError, readDatabase, readSubmissionReceipt, transaction } from "./data/repository";
+import { ConflictError, DatabaseBusyError, readDatabase, readDatabaseFields, readSubmissionReceipt, transaction, type DatabaseField } from "./data/repository";
 import { databaseContext, type DatabaseStore } from "./data/store";
 import { readCandidateClaims, requireCandidateAccess } from "./security/candidate-access";
 import { canAccess, getSession } from "./security/session";
@@ -16,7 +16,7 @@ export class RequestError extends AppError {
         super(details.code || statusCode(status), message, status, details, details.retryable === true, details.action);
     }
 }
-type RouteOptions = { submission?: boolean; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
+type RouteOptions = { submission?: boolean; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; readFields?: readonly DatabaseField[] | ((req: NextRequest) => readonly DatabaseField[] | undefined); bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
 
 async function requestBody(req: NextRequest, limit: number) {
     const deadline = Date.now() + 15000;
@@ -96,7 +96,8 @@ export function route<T>(handler: (req: NextRequest, context: T) => Promise<Resp
             };
             if (options.database === false) return await finish(await handler(freshRequest(), context));
             if (options.readOnly || ["GET", "HEAD"].includes(req.method) && !options.transactionalGet) {
-                const db = await readDatabase();
+                const fields = typeof options.readFields === "function" ? options.readFields(req) : options.readFields;
+                const db = fields ? await readDatabaseFields(fields) : await readDatabase();
                 if (options.candidate) requireCandidateAccess(db, req);
                 options.authorize?.(req, context, db);
                 return await finish(await databaseContext.run(db, () => handler(freshRequest(), context)));

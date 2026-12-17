@@ -54,11 +54,11 @@ export default function CandidateEmailComposer({
     [unresolved, setUnresolved] = useState(false);
   const choices = useLiveData(
     `${endpoint}${batchId ? `?batchId=${encodeURIComponent(batchId)}` : ""}`,
-    15000,
+    batchId ? 30000 : 60000,
   );
   const directory = useLiveData(
     `/api/admin/email/candidates?${new URLSearchParams({ stage, status, search, intake, form, workshop, emailTemplate, emailStatus, emailFrom, emailTo, page: String(page), ...(initialId ? { candidate: initialId } : {}) })}`,
-    15000,
+    30000,
   );
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
