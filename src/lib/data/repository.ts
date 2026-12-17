@@ -5,6 +5,7 @@ import { DatabaseStore, databaseContext } from "./store";
 import { createAdminClient } from "../supabase/admin";
 import { AppError } from "../errors/app-error";
 import { recordEvent } from "../observability/logger";
+import type { SubmissionReceipt } from "./types";
 type Snapshot = {
     version: number;
     data: DatabaseStore;
@@ -215,6 +216,26 @@ export async function transaction<T>(fn: (db: DatabaseStore) => Promise<T> | T, 
     }
 }
 export async function readDatabase() { return (await load()).data; }
+
+/** Confirm a committed submission without downloading or locking the whole database. */
+export async function readSubmissionReceipt(keyHash: string): Promise<SubmissionReceipt | undefined> {
+    let receipts: SubmissionReceipt[];
+    if (storageMode() !== "supabase") receipts = (await readDatabase()).submissionReceipts;
+    else {
+        const { data, error } = await createAdminClient().from("platform_state")
+            .select("version,submissionReceipts:data->submissionReceipts").eq("id", "admissions").maybeSingle();
+        if (error) throw new AppError("DATABASE_UNAVAILABLE", "Could not check the saved submission. Please check again.", 503, {}, true, "retry");
+        if (!data) {
+            if (process.env.NODE_ENV === "production" && process.env.ALLOW_DATABASE_INITIALIZE !== "true") throw new AppError("STORAGE_MISSING", "Admissions records are missing. Contact admissions.", 503);
+            return;
+        }
+        const row = data as unknown as { version: unknown; submissionReceipts: unknown };
+        if (row.version == null || !Number.isSafeInteger(Number(row.version)) || Number(row.version) < 0 || row.submissionReceipts != null && !Array.isArray(row.submissionReceipts))
+            throw new AppError("STORAGE_CORRUPT", "Saved submission metadata needs administrator attention.", 500);
+        receipts = (row.submissionReceipts || []) as SubmissionReceipt[];
+    }
+    return receipts.find(receipt => receipt.key_hash === keyHash && receipt.expires_at > Date.now());
+}
 
 
 /**

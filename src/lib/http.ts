@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { ConflictError, DatabaseBusyError, readDatabase, transaction } from "./data/repository";
+import { ConflictError, DatabaseBusyError, readDatabase, readSubmissionReceipt, transaction } from "./data/repository";
 import { databaseContext, type DatabaseStore } from "./data/store";
 import { readCandidateClaims, requireCandidateAccess } from "./security/candidate-access";
 import { canAccess, getSession } from "./security/session";
@@ -16,7 +16,7 @@ export class RequestError extends AppError {
         super(details.code || statusCode(status), message, status, details, details.retryable === true, details.action);
     }
 }
-type RouteOptions = { submission?: boolean; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; bodyLimit?: number; candidate?: boolean; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
+type RouteOptions = { submission?: boolean; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
 
 async function requestBody(req: NextRequest, limit: number) {
     const deadline = Date.now() + 15000;
@@ -106,10 +106,19 @@ export function route<T>(handler: (req: NextRequest, context: T) => Promise<Resp
             const key = options.submission ? req.headers.get("idempotency-key") : null;
             if (key && !/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw new RequestError("Invalid submission retry key.");
             const requestHash = body ? createHash("sha256").update(body).digest("hex") : "";
+            const receiptScope = options.receiptScope?.(req);
+            if (key && receiptScope) {
+                const keyHash = createHash("sha256").update(`${req.nextUrl.pathname}:${receiptScope}:${key}`).digest("hex");
+                const receipt = await readSubmissionReceipt(keyHash);
+                if (receipt) {
+                    if (receipt.request_hash !== requestHash) throw new RequestError("This retry key belongs to a different submission. Resolve the original attempt before changing the form.", 409, { code: "IDEMPOTENCY_MISMATCH" });
+                    return await finish(NextResponse.json(receipt.response, { status: receipt.status, headers: { "Idempotency-Replayed": "true" } }));
+                }
+            }
             const response = await transaction(async db => {
                 const candidate = options.candidate ? requireCandidateAccess(db, req) : undefined;
                 const authorizedScope = options.authorize?.(req, context, db);
-                const scope = candidate?.registration.id || authorizedScope;
+                const scope = candidate?.registration.id || receiptScope || authorizedScope;
                 // Candidate receipts must remain private even if another verified
                 // candidate learns both the retry key and the original answers.
                 const keyHash = key ? createHash("sha256").update(`${req.nextUrl.pathname}${scope ? `:${scope}` : ""}:${key}`).digest("hex") : undefined;

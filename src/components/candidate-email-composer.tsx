@@ -100,6 +100,7 @@ export default function CandidateEmailComposer({
   const finish = async (data: any) => {
     setBatchId(data.batchId);
     setMessage(data.message);
+    setError("");
     setUnresolved(false);
     setPreview(null);
     setConfirmed(false);

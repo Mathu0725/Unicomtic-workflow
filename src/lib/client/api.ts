@@ -21,7 +21,11 @@ export async function fetchWithTimeout(url: string, init: RequestInit = {}, time
     } catch (error: any) {
         if (init.signal?.aborted) throw error;
         const timeout = timedOut || ["TimeoutError", "AbortError"].includes(error?.name);
-        throw new ApiError(timeout ? "The server took too long to respond. Your request may have been saved. Check its status before repeating this action." : "Could not reach admissions. Check your connection and try again.", 0, timeout ? "REQUEST_TIMEOUT" : "NETWORK_ERROR");
+        const readOnly = !init.method || ["GET", "HEAD"].includes(init.method.toUpperCase());
+        const timeoutMessage = readOnly
+            ? "The server took too long to load this data. Please try loading it again. This read did not save any changes."
+            : "The server took too long to respond. Your request may have been saved. Check its status before repeating this action.";
+        throw new ApiError(timeout ? timeoutMessage : "Could not reach admissions. Check your connection and try again.", 0, timeout ? "REQUEST_TIMEOUT" : "NETWORK_ERROR");
     } finally {
         clearTimeout(timer);
         init.signal?.removeEventListener("abort", cancel);

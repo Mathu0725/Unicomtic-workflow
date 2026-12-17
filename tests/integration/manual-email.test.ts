@@ -10,6 +10,7 @@ import { signSession, SESSION_COOKIE } from "../../src/lib/security/session";
 import { GET, POST } from "../../src/app/api/admin/email/manual/route";
 import { POST as preview } from "../../src/app/api/admin/email/manual/preview/route";
 import { GET as directoryGet } from "../../src/app/api/admin/email/candidates/route";
+import { GET as savedStatus } from "../../src/app/api/admin/email/manual/status/route";
 import { processOutbox } from "../../src/lib/jobs/outbox";
 
 it("persists shared attachments once and delivers the original bytes after queue reload", async () => {
@@ -176,6 +177,34 @@ it("previews personalized content without jobs and sends a single candidate thro
   await processOutbox();
   expect(send).toHaveBeenCalledTimes(1);
   expect((await readDatabase()).outbox[0].status).toBe("sent");
+});
+
+it("returns a saved batch receipt using an authenticated, actor-scoped read without queueing again", async () => {
+  const body = input();
+  const original = await (await POST(request("/api/admin/email/manual", body), undefined)).json();
+  const before = await readDatabase();
+  const check = (actor: string, key = "manual-message-test-key-001") => new NextRequest("http://localhost:3000/api/admin/email/manual/status", {
+    headers: { cookie: `${SESSION_COOKIE}=${signSession({ email: actor, name: "Admin", role: "admin" })}`, "Idempotency-Key": key },
+  });
+  const response = await savedStatus(check("admin@example.com"), undefined);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toMatchObject({ success: true, found: true, result: { batchId: original.batchId, recipientCount: 1 } });
+  expect(await (await savedStatus(check("another@example.com"), undefined)).json()).toMatchObject({ found: false });
+  expect((await savedStatus(check("admin@example.com", "bad"), undefined)).status).toBe(400);
+  expect((await savedStatus(new NextRequest("http://localhost:3000/api/admin/email/manual/status"), undefined)).status).toBe(401);
+  expect((await readDatabase()).outbox).toEqual(before.outbox);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("recovers the committed receipt even when the original candidates were subsequently changed", async () => {
+  const body = input();
+  const original = await (await POST(request("/api/admin/email/manual", body), undefined)).json();
+  await transaction(db => { db.students[0].email = "changed@example.com"; });
+  const replay = await POST(request("/api/admin/email/manual", body), undefined);
+  expect(replay.headers.get("Idempotency-Replayed")).toBe("true");
+  expect((await replay.json()).batchId).toBe(original.batchId);
+  expect((await readDatabase()).outbox).toHaveLength(1);
+  expect((await POST(request("/api/admin/email/manual", { ...body, subject: "Changed" }), undefined)).status).toBe(409);
 });
 it("requires the unique recipient count, deduplicates mixed candidate/direct addresses and isolates messages", async () => {
   const body = input({

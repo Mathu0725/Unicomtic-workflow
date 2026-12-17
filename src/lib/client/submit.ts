@@ -1,8 +1,9 @@
 import { stableJson } from "../json";
-import { ApiError, fetchWithTimeout, retryAfterMs } from "./api";
+import { ApiError, fetchWithTimeout, readJson, responseError, retryAfterMs } from "./api";
 
 const pending = new Map<string, { body: string; key: string; unresolved?: boolean }>();
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const manualEmailUrl = "/api/admin/email/manual";
 function restore(url: string) {
     if (pending.has(url)) return;
     try {
@@ -43,8 +44,31 @@ async function retryKey(url: string, body: string) {
     return key;
 }
 
+/** Read-only recovery: this never submits the original message again. */
+export async function resolveSavedSubmission(url: string): Promise<Response | undefined> {
+    restore(url);
+    const saved = pending.get(url);
+    if (url !== manualEmailUrl || !saved?.unresolved) return;
+    const response = await fetchWithTimeout(`${url}/status`, { headers: { "Idempotency-Key": saved.key } }, 15000);
+    const data = await readJson(response, true);
+    if (!response.ok || data.success === false) throw responseError(response, data);
+    if (!data.found) return;
+    if (data.result?.success !== true || !Number.isInteger(data.status) || data.status < 200 || data.status >= 300)
+        throw new ApiError("The saved email receipt could not be read. Check again before sending.", 502, "INVALID_RESPONSE");
+    // Do not clear a newer request if the user has changed sessions while checking.
+    if (pending.get(url)?.key === saved.key) {
+        saved.unresolved = false;
+        persist(url);
+    }
+    return new Response(JSON.stringify(data.result), { status: data.status, headers: { "Content-Type": "application/json", "Idempotency-Replayed": "true" } });
+}
+
 export async function submitRequest(url: string, payload: unknown) {
     const body = stableJson(payload), key = await retryKey(url, body);
+    if (url === manualEmailUrl && pending.get(url)?.unresolved) {
+        const saved = await resolveSavedSubmission(url);
+        if (saved) return saved;
+    }
     pending.set(url, { body, key, unresolved: true });
     persist(url);
     for (let attempt = 0;; attempt++) {
@@ -56,11 +80,23 @@ export async function submitRequest(url: string, payload: unknown) {
             try { data = await response.clone().json(); } catch { }
             if (response.ok && data?.success === true || response.status >= 400 && response.status < 500 && response.status !== 429 && data?.success === false) pending.get(url)!.unresolved = false;
             persist(url);
+            if (url === manualEmailUrl) {
+                if (pending.get(url)?.unresolved) {
+                    const saved = await resolveSavedSubmission(url).catch(() => undefined);
+                    if (saved) return saved;
+                }
+                return response;
+            }
             if (![429, 503].includes(response.status) || data?.retryable === false || attempt >= 3) return response;
             const wait = retryAfterMs(response.headers.get("retry-after"));
             if (wait > 10000) return response;
             await sleep(Math.max(500 * 2 ** attempt, wait) + Math.random() * 300);
         } catch (error) {
+            if (url === manualEmailUrl) {
+                const saved = await resolveSavedSubmission(url).catch(() => undefined);
+                if (saved) return saved;
+                throw error;
+            }
             if (attempt >= 3) throw error;
             await sleep(500 * 2 ** attempt + Math.random() * 300);
         }

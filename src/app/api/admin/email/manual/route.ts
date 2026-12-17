@@ -130,5 +130,5 @@ export const POST = route(
     });
   },
   true,
-  { bodyLimit: EMAIL_REQUEST_LIMIT, submission: true, authorize: (req) => getSession(req)!.email },
+  { bodyLimit: EMAIL_REQUEST_LIMIT, submission: true, receiptScope: (req) => getSession(req)!.email },
 );

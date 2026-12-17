@@ -62,3 +62,9 @@ it("reads both Retry-After formats safely", () => {
     expect(retryAfterMs("Thu, 01 Jan 2026 00:00:05 GMT", Date.parse("2026-01-01T00:00:00Z"))).toBe(5000);
     expect(retryAfterMs("invalid")).toBe(0);
 });
+
+it("distinguishes read timeouts from potentially saved writes", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("timeout", "TimeoutError")));
+    await expect(fetchWithTimeout("/api/admin/email/manual/status")).rejects.toMatchObject({ code: "REQUEST_TIMEOUT", message: expect.stringContaining("This read did not save any changes") });
+    await expect(fetchWithTimeout("/api/admin/email/manual", { method: "POST" })).rejects.toMatchObject({ code: "REQUEST_TIMEOUT", message: expect.stringContaining("Your request may have been saved") });
+});
