@@ -14,6 +14,8 @@ import { readJson, responseError } from "@/lib/client/api";
 import type { CandidateStage, EmailCandidate } from "@/lib/email/candidates";
 import EmailAttachments from "./email-attachments";
 import type { EmailAttachment } from "@/lib/email/attachments";
+import DateRangeFilter from "./date-range-filter";
+import { colomboCalendarDay } from "@/lib/client/date-filter";
 const endpoint = "/api/admin/email/manual";
 const identity = (candidate: EmailCandidate) =>
   `${candidate.stage}:${candidate.id}`;
@@ -30,6 +32,10 @@ export default function CandidateEmailComposer({
     [workshop, setWorkshop] = useState(""),
     [page, setPage] = useState(1),
     [initialId, setInitialId] = useState("");
+  const [emailTemplate, setEmailTemplate] = useState("application_invitation"),
+    [emailStatus, setEmailStatus] = useState("all"),
+    [emailFrom, setEmailFrom] = useState(""),
+    [emailTo, setEmailTo] = useState("");
   const [selected, setSelected] = useState<EmailCandidate[]>([]),
     [direct, setDirect] = useState(""),
     [subject, setSubject] = useState(""),
@@ -51,7 +57,7 @@ export default function CandidateEmailComposer({
     15000,
   );
   const directory = useLiveData(
-    `/api/admin/email/candidates?${new URLSearchParams({ stage, status, search, intake, form, workshop, page: String(page), ...(initialId ? { candidate: initialId } : {}) })}`,
+    `/api/admin/email/candidates?${new URLSearchParams({ stage, status, search, intake, form, workshop, emailTemplate, emailStatus, emailFrom, emailTo, page: String(page), ...(initialId ? { candidate: initialId } : {}) })}`,
     15000,
   );
   useEffect(() => {
@@ -100,6 +106,7 @@ export default function CandidateEmailComposer({
     setAttemptId(crypto.randomUUID());
     await onQueued();
     await choices.reload();
+    await directory.reload();
   };
   const send = async (test = false) => {
     if (busy || unresolved) return;
@@ -138,6 +145,14 @@ export default function CandidateEmailComposer({
     setter(value);
     setPage(1);
     setInitialId("");
+    setSelected([]);
+  };
+  const changeEmailDates = (from: string, to: string) => {
+    setEmailFrom(from);
+    setEmailTo(to);
+    setPage(1);
+    setInitialId("");
+    setSelected([]);
   };
   return (
     <section id="manual" className={panelClass}>
@@ -193,6 +208,7 @@ export default function CandidateEmailComposer({
                   setStatus("");
                   setPage(1);
                   setInitialId("");
+                  setSelected([]);
                 }}
               >
                 <option value="registration">Registrations</option>
@@ -251,6 +267,44 @@ export default function CandidateEmailComposer({
               />
             </label>
           </div>
+          <fieldset className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
+            <legend className="px-1 text-sm font-bold">Who received this email?</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold">
+                Email to check
+                <select className={`${inputClass} mt-1`} value={emailTemplate} onChange={event => changeFilter(setEmailTemplate, event.target.value)}>
+                  <option value="">Any candidate email</option>
+                  {!directory.data && <option value="application_invitation">Application invitation</option>}
+                  {directory.data?.deliveryTemplates?.map((item: { id: string; title: string }) => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-semibold">
+                Email sent status
+                <select className={`${inputClass} mt-1`} value={emailStatus} onChange={event => changeFilter(setEmailStatus, event.target.value)}>
+                  <option value="all">All candidates</option>
+                  <option value="sent">Sent</option>
+                  <option value="not_sent">Not sent</option>
+                  <option value="pending">Queued / sending now</option>
+                  <option value="needs_review">Failed / needs review</option>
+                </select>
+              </label>
+            </div>
+            <DateRangeFilter label="Email sent dates" from={emailFrom} to={emailTo} onChange={changeEmailDates} />
+            <div className="flex flex-wrap gap-4 text-xs font-semibold text-blue-700">
+              <button type="button" onClick={() => { const day = colomboCalendarDay(Date.now() - 86400000); changeEmailDates(day, day); }}>Yesterday</button>
+              <button type="button" onClick={() => { const day = colomboCalendarDay(Date.now()); changeEmailDates(day, day); }}>Today</button>
+              <button type="button" onClick={() => changeEmailDates("", "")}>All dates</button>
+            </div>
+            {directory.data?.deliveryCounts && <p role="status" className="text-sm font-semibold">
+              {directory.data.deliveryCounts.sent} sent · {directory.data.deliveryCounts.not_sent} not sent
+              <span className="block text-xs font-normal text-slate-600">Current: {directory.data.deliveryCounts.pending} queued / sending · {directory.data.deliveryCounts.needs_review} need review</span>
+            </p>}
+            <p className="text-xs leading-5 text-slate-600">
+              {emailFrom || emailTo ? "Sent / Not sent applies to the selected email and dates. A candidate may have received it on another date; check Last sent below." : "With All dates, Not sent means no successful send is recorded for this email."}
+              {" "}Queued and failed emails are not counted as sent. Sent means accepted by the email provider.
+            </p>
+          </fieldset>
+          <p className="text-xs text-slate-500">Changing filters clears selected candidates. Selections are kept when changing pages.</p>
           <div className="flex justify-between text-xs font-semibold">
             <span>{selected.length} candidate records selected</span>
             <button
@@ -319,6 +373,17 @@ export default function CandidateEmailComposer({
                     <span className="block text-xs text-slate-500">
                       {candidate.reference} · {candidate.status}
                     </span>
+                    {candidate.delivery && <span className="mt-1 block space-y-1 text-xs">
+                      <span className={`inline-block rounded px-2 py-0.5 font-semibold ${candidate.delivery.sentCount ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+                        {candidate.delivery.sentCount ? "Sent" : candidate.delivery.sentWithoutDate ? "Sent — date unavailable" : emailFrom || emailTo ? "Not sent in selected dates" : "Not sent"}
+                      </span>
+                      {candidate.delivery.lastSentAt && <span className="block text-slate-600">
+                        Last sent: {new Date(candidate.delivery.lastSentAt).toLocaleString("en-GB", { timeZone: "Asia/Colombo" })} (Sri Lanka)
+                        {candidate.delivery.lastSentTo?.toLowerCase() !== candidate.email.toLowerCase() && <> · To: {candidate.delivery.lastSentTo}</>}
+                      </span>}
+                      {candidate.delivery.pendingCount > 0 && <span className="block text-amber-800">{candidate.delivery.pendingCount} queued / sending — check before sending again.</span>}
+                      {candidate.delivery.reviewCount > 0 && <span className="block text-red-700">{candidate.delivery.reviewCount} failed / blocked / not confirmed. Check Delivery activity.</span>}
+                    </span>}
                   </span>
                 </label>
               );

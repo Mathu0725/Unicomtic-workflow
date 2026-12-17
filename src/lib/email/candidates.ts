@@ -1,5 +1,6 @@
 import type { DatabaseStore } from "../data/store";
 import type { OutboxJob } from "../data/types";
+import type { CandidateDelivery } from "./candidate-delivery";
 
 export type CandidateStage = "registration" | "application";
 export type EmailCandidate = {
@@ -17,6 +18,7 @@ export type EmailCandidate = {
   campaignId?: string;
   formIds?: string[];
   workshopIds?: string[];
+  delivery?: CandidateDelivery;
 };
 export function emailCandidates(
   db: DatabaseStore,
