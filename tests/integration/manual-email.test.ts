@@ -141,6 +141,45 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(directory, { recursive: true, force: true });
 });
+it("warns about matching sent and pending mail and requires a fresh review before another batch", async () => {
+  const body = input();
+  expect((await POST(request("/api/admin/email/manual", body), {})).status).toBe(200);
+  const queued = await (await preview(request("/api/admin/email/manual/preview", body), {})).json();
+  expect(queued.history.recipients).toEqual([{ to: "one@example.com", statuses: ["pending"] }]);
+  expect((await POST(request("/api/admin/email/manual", body, "admin", "manual-message-test-key-002"), {})).status).toBe(409);
+  await transaction(db => { db.outbox[0].status = "sent"; });
+  expect((await POST(request("/api/admin/email/manual", { ...body, historyAcknowledgement: queued.history.acknowledgement }, "admin", "manual-message-test-key-003"), {})).status).toBe(409);
+  const sent = await (await preview(request("/api/admin/email/manual/preview", body), {})).json();
+  expect(sent.history.recipients).toEqual([{ to: "one@example.com", statuses: ["sent"] }]);
+  expect((await POST(request("/api/admin/email/manual", { ...body, historyAcknowledgement: sent.history.acknowledgement }, "admin", "manual-message-test-key-004"), {})).status).toBe(200);
+  expect((await readDatabase()).outbox).toHaveLength(2);
+  expect(send).not.toHaveBeenCalled();
+});
+it("does not treat a different custom message as a duplicate and warns when delivery is uncertain", async () => {
+  expect((await POST(request("/api/admin/email/manual", input()), {})).status).toBe(200);
+  await transaction(db => { db.outbox[0].status = "uncertain"; });
+  const same = await (await preview(request("/api/admin/email/manual/preview", input()), {})).json();
+  expect(same.history.recipients).toEqual([{ to: "one@example.com", statuses: ["uncertain"] }]);
+  const different = await (await preview(request("/api/admin/email/manual/preview", input({ subject: "Different message" })), {})).json();
+  expect(different.history.recipients).toEqual([]);
+});
+it("warns only for the same saved template and selected address, including direct recipients", async () => {
+  const body = input({ templateId: "registration_confirmation" });
+  expect((await POST(request("/api/admin/email/manual", body), {})).status).toBe(200);
+  const direct = input({ candidates: [], directRecipients: ["ONE@example.com"], subject: "Updated text", body: "Hello", templateId: "registration_confirmation" });
+  const view = await (await preview(request("/api/admin/email/manual/preview", direct), {})).json();
+  expect(view.history.recipients).toEqual([{ to: "one@example.com", statuses: ["pending"] }]);
+  const other = await (await preview(request("/api/admin/email/manual/preview", { ...direct, templateId: "application_confirmation" }), {})).json();
+  expect(other.history.recipients).toEqual([]);
+});
+it("rejects a first-time preview if another batch is queued before confirmation", async () => {
+  const body = input();
+  const first = await (await preview(request("/api/admin/email/manual/preview", body), {})).json();
+  expect(first.history.recipients).toEqual([]);
+  expect((await POST(request("/api/admin/email/manual", body, "admin", "manual-message-race-key-001"), {})).status).toBe(200);
+  expect((await POST(request("/api/admin/email/manual", body, "admin", "manual-message-race-key-002"), {})).status).toBe(409);
+  expect((await readDatabase()).outbox).toHaveLength(1);
+});
 it("previews personalized content without jobs and sends a single candidate through the central outbox", async () => {
   const data = await (
     await preview(request("/api/admin/email/manual/preview", input()), {})
@@ -398,8 +437,23 @@ it("filters candidates by intake/form/workshop and reports batch progress", asyn
   ).json();
   expect(progress.progress).toMatchObject({
     total: 1,
+    workerStale: true,
     statuses: { queued: 1, sent: 0 },
   });
+});
+it("reports saved, pending and uncertain batch counts without changing or dispatching jobs", async () => {
+  const batch = await (await POST(request("/api/admin/email/manual", input()), {})).json();
+  await transaction(db => {
+    const original = db.outbox[0];
+    original.status = "sent";
+    for (const status of ["queued", "sending", "uncertain"] as const) db.outbox.push({ ...structuredClone(original), id: `test-${status}`, status });
+    db.queueControl.last_worker_at = Date.now();
+  });
+  const before = await readDatabase();
+  const response = await (await GET(request(`/api/admin/email/manual?batchId=${batch.batchId}`), {})).json();
+  expect(response.progress).toMatchObject({ total: 4, workerStale: false, statuses: { sent: 1, queued: 1, sending: 1, uncertain: 1 } });
+  expect((await readDatabase()).outbox).toEqual(before.outbox);
+  expect(send).not.toHaveBeenCalled();
 });
 it("preserves candidate contact checks when sending a manual batch", async () => {
   await POST(request("/api/admin/email/manual", input()), {});

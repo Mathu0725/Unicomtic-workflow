@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   submit: vi.fn(),
   reload: vi.fn(async () => {}),
+  progress: null as any,
 }));
 const candidate = {
   id: "reg-1",
@@ -60,6 +61,7 @@ vi.mock("../../src/components/live-data", async (original) => ({
       : url.includes("/accounts")
         ? { options, defaultAccountId: "gmail", accounts: [smtpAccount] }
         : {
+            ...(url.includes("?batchId=") && mocks.progress ? { progress: mocks.progress } : {}),
             accounts: options,
             defaultAccountId: "gmail",
             variables: ["name", "reference"],
@@ -83,6 +85,8 @@ vi.mock("../../src/lib/client/submit", () => ({
 }));
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  mocks.progress = null;
   mocks.api.mockResolvedValue({
     success: true,
     recipientCount: 2,
@@ -178,6 +182,32 @@ it("invalidates preview after content changes and renders API validation errors"
     "textContent",
     "Unsupported variables: secret.",
   );
+});
+it("shows prior delivery and requires confirmation even for one recipient", async () => {
+  mocks.api.mockResolvedValueOnce({ success: true, recipientCount: 1, duplicateCount: 0, previews: [{ to: "one@example.com", subject: "Notice", text: "Hello" }], history: { recipients: [{ to: "one@example.com", statuses: ["pending", "sent"] }], acknowledgement: "a".repeat(64) } });
+  render(createElement(CandidateEmailComposer, { onQueued: mocks.reload }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.change(screen.getByLabelText("Email subject"), { target: { value: "Notice" } });
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview & review recipients" }));
+  const queue = await screen.findByRole("button", { name: "Queue 1 email" }) as HTMLButtonElement;
+  expect(queue.disabled).toBe(true);
+  expect(screen.getByText(/Already in process.*Already sent/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(/I reviewed and confirm sending to 1 unique recipients/));
+  fireEvent.click(queue);
+  await waitFor(() => expect(mocks.submit).toHaveBeenCalledWith("/api/admin/email/manual", expect.objectContaining({ historyAcknowledgement: "a".repeat(64) })));
+});
+it("restores the last batch after reopening and shows progress and a stalled worker", async () => {
+  localStorage.setItem("admissions:last-manual-email-batch", "a".repeat(64));
+  mocks.progress = { total: 6, workerStale: true, statuses: { sent: 2, queued: 2, sending: 1, failed: 0, blocked: 0, uncertain: 1 } };
+  render(createElement(CandidateEmailComposer, { onQueued: mocks.reload }));
+  const progress = await screen.findByLabelText("Sent: 2 / 6");
+  expect(progress.getAttribute("value")).toBe("2");
+  expect(progress.getAttribute("max")).toBe("6");
+  expect(screen.getByText(/Pending: 3.*Needs review: 1/)).toBeTruthy();
+  expect(screen.getByText(/worker has not checked in recently/)).toBeTruthy();
+  expect(screen.getByText(/Interrupted sends marked uncertain/)).toBeTruthy();
+  expect(mocks.submit).not.toHaveBeenCalled();
 });
 it("edits an SMTP account with blank saved password and a separate default action", async () => {
   mocks.api.mockResolvedValue({

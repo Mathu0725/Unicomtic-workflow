@@ -7,6 +7,7 @@ import { getSession } from "@/lib/security/session";
 import {
   manualTemplateIds,
   manualVariables,
+  manualEmailHistory,
   prepareManualEmail,
 } from "@/lib/email/manual";
 import { savedTemplate } from "@/lib/email/notification-templates";
@@ -37,6 +38,7 @@ export const GET = route(async (req) => {
       ? {
           progress: {
             total: jobs.length,
+            workerStale: Date.now() - (db.queueControl.last_worker_at || 0) > 120000,
             statuses: Object.fromEntries(
               [
                 "queued",
@@ -54,7 +56,7 @@ export const GET = route(async (req) => {
         }
       : {}),
   });
-}, true, { readFields: req => ["integrations", "emailAccounts", "emailTemplates", ...(req.nextUrl.searchParams.has("batchId") ? ["outbox" as const] : [])] });
+}, true, { readFields: req => ["integrations", "emailAccounts", "emailTemplates", ...(req.nextUrl.searchParams.has("batchId") ? ["outbox" as const, "queueControl" as const] : [])] });
 export const POST = route(
   async (req) => {
     const key = req.headers.get("idempotency-key");
@@ -64,6 +66,11 @@ export const POST = route(
         db,
         await req.json(),
       );
+    if (!input.testRecipient) {
+      const history = manualEmailHistory(db, input, messages);
+      if (history.recipients.length && input.historyAcknowledgement !== history.acknowledgement)
+        throw new RequestError("Some recipients already have a matching email sent, in process, or needing review. Review the latest email history before sending again.", 409);
+    }
     if (
       !input.testRecipient &&
       messages.length > 1 &&

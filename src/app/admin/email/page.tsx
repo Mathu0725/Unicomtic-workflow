@@ -152,7 +152,7 @@ export default function EmailCenterPage() {
       <SmtpConfiguration onChanged={reload} />
       <CandidateEmailComposer onQueued={reload} />
       <EmailDeliveryActivity revision={revision} run={run} busy={busy} />
-      <section className={panelClass}>
+      <section id="queue-operations" className={panelClass}>
         <h2 className="font-bold">Queue operations</h2>
         <p className="text-xs text-slate-500">
           The protected scheduler processes pending jobs. Processing manually

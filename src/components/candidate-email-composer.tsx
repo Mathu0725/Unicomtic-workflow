@@ -17,6 +17,7 @@ import type { EmailAttachment } from "@/lib/email/attachments";
 import DateRangeFilter from "./date-range-filter";
 import { colomboCalendarDay } from "@/lib/client/date-filter";
 const endpoint = "/api/admin/email/manual";
+const lastBatchKey = "admissions:last-manual-email-batch";
 const identity = (candidate: EmailCandidate) =>
   `${candidate.stage}:${candidate.id}`;
 export default function CandidateEmailComposer({
@@ -66,6 +67,10 @@ export default function CandidateEmailComposer({
     setInitialId(params.get("candidate") || "");
     setAttemptId(crypto.randomUUID());
     setUnresolved(pendingPayload(endpoint) !== undefined);
+    try {
+      const savedBatch = localStorage.getItem(lastBatchKey);
+      if (savedBatch && /^[a-f0-9]{64}$/.test(savedBatch)) setBatchId(savedBatch);
+    } catch { /* Browser storage may be disabled. */ }
   }, []);
   useEffect(() => {
     const candidate = directory.data?.candidates?.find(
@@ -99,6 +104,7 @@ export default function CandidateEmailComposer({
   });
   const finish = async (data: any) => {
     setBatchId(data.batchId);
+    try { localStorage.setItem(lastBatchKey, data.batchId); } catch { /* Progress is still available until this page closes. */ }
     setMessage(data.message);
     setError("");
     setUnresolved(false);
@@ -118,13 +124,14 @@ export default function CandidateEmailComposer({
         ...input(),
         ...(test
           ? { testRecipient }
-          : { confirmRecipientCount: preview?.recipientCount }),
+          : { confirmRecipientCount: preview?.recipientCount, ...(preview?.history?.recipients?.length ? { historyAcknowledgement: preview.history.acknowledgement } : {}) }),
       });
       const data = await readJson(response);
       if (!response.ok || !data.success) throw responseError(response, data);
       await finish(data);
     } catch (error: any) {
       setError(error.message);
+      if (error.status === 409) { setPreview(null); setConfirmed(false); }
       setUnresolved(pendingPayload(endpoint) !== undefined);
     } finally {
       setBusy(false);
@@ -181,6 +188,14 @@ export default function CandidateEmailComposer({
           <p className="font-semibold">
             Last batch: {choices.data.progress.total} messages
           </p>
+          {choices.data.progress.total === 0 && <p>No saved jobs were found for this batch reference.</p>}
+          {choices.data.progress.total > 0 && (
+            <>
+              <label htmlFor="manual-email-progress" className="mt-2 block font-semibold">Sent: {choices.data.progress.statuses.sent} / {choices.data.progress.total}</label>
+              <progress id="manual-email-progress" className="mt-1 h-3 w-full" value={choices.data.progress.statuses.sent} max={choices.data.progress.total} />
+              <p>Pending: {choices.data.progress.statuses.queued + choices.data.progress.statuses.sending} · Needs review: {choices.data.progress.statuses.failed + choices.data.progress.statuses.blocked + choices.data.progress.statuses.uncertain}</p>
+            </>
+          )}
           <p className="mt-1">
             {Object.entries(choices.data.progress.statuses)
               .map(([state, count]) => `${state}: ${count}`)
@@ -191,6 +206,10 @@ export default function CandidateEmailComposer({
             Sent means accepted by the provider. Inbox delivery is not
             confirmed.
           </p>
+          <p className="mt-1">Saved queued emails continue when the scheduler is running. Interrupted sends marked uncertain must be checked with the provider before retrying.</p>
+          <p className="mt-1"><a className="underline" href="#queue-operations">Open queue operations</a> to manually process eligible pending jobs across the queue.</p>
+          {choices.data.progress.workerStale && choices.data.progress.statuses.queued > 0 && <p className="mt-1 font-semibold text-amber-900">The worker has not checked in recently. Pending emails may be waiting; check Delivery Activity and Queue operations below.</p>}
+          {choices.error && <p className="mt-1 font-semibold text-amber-900">Progress could not be refreshed; the counts shown may be outdated.</p>}
         </div>
       )}
       <fieldset
@@ -588,6 +607,17 @@ export default function CandidateEmailComposer({
             {preview.duplicateCount} duplicate address entries removed. Showing
             up to 10 personalized previews.
           </p>
+          {preview.history?.recipients?.length > 0 && (
+            <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+              <p className="font-semibold">Matching email history — review before sending again</p>
+              <p>For saved templates, this matches the recipient and template. For custom messages, it matches the recipient, subject and message text. Sent means accepted by the email provider; in process means queued or sending.</p>
+              <ul className="mt-2 list-disc pl-5">
+                {preview.history.recipients.map((item: {to: string; statuses: string[]}) => (
+                  <li key={item.to} className="break-all">{item.to}: {item.statuses.map((status: string) => status === "sent" ? "Already sent" : status === "pending" ? "Already in process" : "Delivery not confirmed — check provider before retrying").join(" · ")}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {preview.attachments?.length > 0 && <p className="text-sm font-semibold">Attachments to every recipient: {preview.attachments.map((file: { filename: string }) => file.filename).join(", ")}</p>}
           {preview.previews.map((item: any) => (
             <details
@@ -601,15 +631,14 @@ export default function CandidateEmailComposer({
               <p className="mt-3 whitespace-pre-wrap text-sm">{item.text}</p>
             </details>
           ))}
-          {preview.recipientCount > 1 && (
+          {(preview.recipientCount > 1 || preview.history?.recipients?.length > 0) && (
             <label className="flex gap-2 text-sm">
               <input
                 type="checkbox"
                 checked={confirmed}
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
-              I reviewed and confirm sending to {preview.recipientCount} unique
-              recipients.
+              I reviewed and confirm sending to {preview.recipientCount} unique recipients.{preview.history?.recipients?.length > 0 ? " I reviewed the matching email history." : ""}
             </label>
           )}
           <div className="flex gap-3">
@@ -617,7 +646,7 @@ export default function CandidateEmailComposer({
               type="button"
               className={buttonClass}
               disabled={
-                busy || unresolved || (preview.recipientCount > 1 && !confirmed)
+                busy || unresolved || ((preview.recipientCount > 1 || preview.history?.recipients?.length > 0) && !confirmed)
               }
               onClick={() => void send()}
             >

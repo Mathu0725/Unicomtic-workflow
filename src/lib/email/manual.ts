@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { emailWorkflowValues, emailWorkflowVariables } from "./workflow-settings";
 import { emailAttachmentsSchema } from "./attachments";
 import type { DatabaseStore } from "../data/store";
@@ -68,6 +69,7 @@ export const manualMessageSchema = z
     confirmRecipientCount: z.number().int().min(1).max(500).optional(),
     testRecipient: candidateEmailSchema.optional(),
     clientAttemptId: z.string().uuid(),
+    historyAcknowledgement: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   })
   .strict();
 export function prepareManualEmail(db: DatabaseStore, raw: unknown) {
@@ -206,4 +208,23 @@ export function prepareManualEmail(db: DatabaseStore, raw: unknown) {
     duplicateCount:
       input.candidates.length + input.directRecipients.length - messages.length,
   };
+}
+
+/** Email history is a warning about an address, not proof of candidate identity. */
+export function manualEmailHistory(db: DatabaseStore, input: ReturnType<typeof prepareManualEmail>["input"], messages: ReturnType<typeof prepareManualEmail>["messages"]) {
+  const wanted = new Map(messages.map(message => [message.to, message]));
+  const matches = new Map<string, Set<string>>();
+  for (const job of db.outbox) {
+    if (job.type !== "email" || !["sent", "queued", "sending", "uncertain"].includes(job.status)) continue;
+    if (["staff_alert", "manual_test", "test_notification"].includes(String(job.payload.notificationEvent || ""))) continue;
+    const to = String(job.payload.to || "").trim().toLowerCase();
+    const message = wanted.get(to);
+    if (!message) continue;
+    const template = String(job.payload.templateId || "manual_custom");
+    if (input.templateId ? template !== input.templateId : template !== "manual_custom" || job.payload.subject !== message.subject || job.payload.text !== message.text) continue;
+    if (!matches.has(to)) matches.set(to, new Set());
+    matches.get(to)!.add(job.status === "sent" ? "sent" : job.status === "uncertain" ? "uncertain" : "pending");
+  }
+  const recipients = [...matches].sort(([a], [b]) => a.localeCompare(b)).map(([to, statuses]) => ({ to, statuses: [...statuses].sort() }));
+  return { recipients, acknowledgement: createHash("sha256").update(JSON.stringify(recipients)).digest("hex") };
 }

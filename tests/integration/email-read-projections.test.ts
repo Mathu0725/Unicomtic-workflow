@@ -46,7 +46,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 it.each([
   ["/api/admin/email/manual", manual, ["integrations", "emailAccounts", "emailTemplates"]],
-  ["/api/admin/email/manual?batchId=test-batch", manual, ["integrations", "emailAccounts", "emailTemplates", "outbox"]],
+  ["/api/admin/email/manual?batchId=test-batch", manual, ["integrations", "emailAccounts", "emailTemplates", "outbox", "queueControl"]],
   ["/api/admin/email/limits", limits, ["integrations", "emailAccounts", "queueControl", "outbox"]],
   ["/api/admin/email/accounts", accounts, ["integrations", "emailAccounts", "queueControl", "outbox"]],
   ["/api/admin/email/candidates", candidates, ["students", "registrations", "applications", "formSubmissions", "workshopBookings", "campaigns", "customForms", "workshops", "outbox", "emailTemplates", "customEmailTemplates"]],
