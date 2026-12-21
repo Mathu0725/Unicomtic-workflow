@@ -6,7 +6,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET, POST } from "../../src/app/api/admin/whatsapp/automations/route";
 import { POST as webhook } from "../../src/app/api/webhooks/whatsapp/route";
-import { canonicalStudent, registrationFor } from "../../src/lib/admissions/service";
+import { applicationFor, canonicalStudent, registrationFor } from "../../src/lib/admissions/service";
 import { queueWhatsAppBooking, updateAutomationNextRun } from "../../src/lib/whatsapp/automation";
 import { runWhatsAppAutomation, whatsAppWorkerHasWork } from "../../src/lib/whatsapp/automation-worker";
 import { requestWhatsAppConsent, revokeWhatsAppConsent, whatsAppState } from "../../src/lib/whatsapp/consent";
@@ -99,6 +99,22 @@ it("respects opt-out and skips an application reminder after an application is s
   expect(whatsAppState(await readDatabase()).automationJobs?.[0].status).toBe("skipped");
   expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   await transaction(db => { const state = whatsAppState(db); state.automationJobs![0].status = "queued"; db.registrations[0].status = "registered"; revokeWhatsAppConsent(state, "94771234567", ["updates"], new Date().toISOString()); updateAutomationNextRun(state); });
+  await runWhatsAppAutomation();
+  expect(whatsAppState(await readDatabase()).automationJobs?.[0].status).toBe("skipped");
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+});
+it("skips an application reminder after an independent application from the same email", async () => {
+  expect((await POST(req(enable("application_reminder"), "admin"), undefined)).status).toBe(200);
+  await transaction(db => {
+    const student = canonicalStudent(person), reg = registrationFor(student), state = whatsAppState(db);
+    state.contacts.push({ id: randomUUID(), phone: "94771234567" });
+    state.consentEvents.push({ id: randomUUID(), phone: "94771234567", studentId: student.id, scope: "updates", action: "confirmed", at: new Date().toISOString(), source: "test" });
+    const job = state.automationJobs![0]; job.status = "queued"; job.dueAt = new Date(Date.now() - 1000).toISOString();
+    const applicant = canonicalStudent({ ...person, whatsapp: "" }, undefined, true);
+    applicationFor(applicant, registrationFor(applicant), {});
+    expect(reg.status).not.toBe("applied");
+    updateAutomationNextRun(state);
+  });
   await runWhatsAppAutomation();
   expect(whatsAppState(await readDatabase()).automationJobs?.[0].status).toBe("skipped");
   expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);

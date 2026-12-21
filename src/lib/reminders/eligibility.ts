@@ -12,9 +12,12 @@ export function reminderCohorts(db: DatabaseStore, now = Date.now()) {
     const campaigns = new Map(db.campaigns.filter(c => c.is_active).map(c => [c.id, c]));
     const workshops = new Map(db.workshops.map(w => [w.id, w]));
     const applications = new Map<string, typeof db.applications>();
+    const submittedEmails = new Set<string>();
     for (const app of db.applications) {
         const key = `${app.campaign_id}:${app.student_id}`;
         applications.set(key, [...(applications.get(key) || []), app]);
+        const email = students.get(app.student_id)?.email.trim().toLowerCase();
+        if (email && submittedStatuses.has(app.status)) submittedEmails.add(`${app.campaign_id}:${email}`);
     }
     const bookings = new Map<string, typeof db.workshopBookings>();
     for (const booking of db.workshopBookings) {
@@ -43,9 +46,9 @@ export function reminderCohorts(db: DatabaseStore, now = Date.now()) {
             return form ? `/form/${encodeURIComponent(form.slug)}` : "";
         };
         const base = { registrationId: registration.id, studentId: student.id, campaignId: campaign.id, name: student.full_name, email: student.email, intake: campaign.title, reference: registration.reference_no, registeredAt: registration.created_at, workshop: "", date: "", venue: "" };
-        if (!apps.some(a => submittedStatuses.has(a.status))) {
+        if (!apps.some(a => submittedStatuses.has(a.status)) && !submittedEmails.has(`${registration.campaign_id}:${student.email.trim().toLowerCase()}`)) {
             candidates.push({ ...base, id: `application_pending:${registration.id}`, kind: "application_pending", defaultActionUrl: defaults("application_pending") });
-        } else if (!reserved.length && !attended.has(key)) {
+        } else if (apps.some(a => submittedStatuses.has(a.status)) && !reserved.length && !attended.has(key)) {
             candidates.push({ ...base, id: `workshop_unbooked:${registration.id}`, kind: "workshop_unbooked", defaultActionUrl: defaults("workshop_unbooked") });
         }
         if (attended.has(key) || reserved.some(b => Date.parse(workshops.get(b.workshop_id)!.end_time) > now)) continue;

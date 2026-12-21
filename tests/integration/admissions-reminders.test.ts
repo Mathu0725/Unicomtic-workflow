@@ -59,6 +59,20 @@ it("identifies incomplete applications and unbooked applicants in the correct in
     expect(rows.filter(r => r.kind === "application_pending").map(r => r.studentId).sort()).toEqual(["cross-intake", "draft", "registration"]);
     expect(rows.filter(r => r.kind === "workshop_unbooked").map(r => r.studentId).sort()).toEqual(["applicant", "cross-intake"]);
 });
+it("does not remind a registered email to apply after a separate open application in the same intake", async () => {
+    await transaction(db => {
+        addStudent(db, "registration");
+        const application = addStudent(db, "open-application");
+        db.students.find(student => student.id === application.student_id)!.email = " REGISTRATION@EXAMPLE.COM ";
+        addApplication(db, application);
+        addStudent(db, "other-intake", "intake-b");
+        db.students.find(student => student.id === "other-intake")!.email = "registration@example.com";
+    });
+    const rows = reminderCohorts(await readDatabase()).candidates;
+    expect(rows.some(row => row.kind === "application_pending" && row.studentId === "registration")).toBe(false);
+    expect(rows.some(row => row.kind === "application_pending" && row.studentId === "other-intake")).toBe(true);
+    expect(rows.some(row => row.kind === "workshop_unbooked" && row.studentId === "open-application")).toBe(true);
+});
 it("only identifies confirmed absent bookings after the workshop ends", async () => {
     await transaction(db => {
         for (const status of ["absent", "attended", "late", "excused", undefined] as const) { const reg = addStudent(db, status || "unmarked"); addApplication(db, reg); addBooking(db, reg, status || "unmarked", status); }
@@ -130,6 +144,18 @@ it("checks eligibility again before dispatch and never releases an obsolete remi
     let db = await readDatabase(); expect(send).not.toHaveBeenCalled(); expect(db.outbox[0]).toMatchObject({ status: "blocked", error_code: "REMINDER_SUPERSEDED", attempts: 0 });
     await notifications(request({ action: "release_blocked" }), undefined); db = await readDatabase(); expect(db.outbox[0].status).toBe("blocked");
     expect((await notifications(request({ action: "retry", jobId: db.outbox[0].id, confirmProviderChecked: true }), undefined)).status).toBe(409);
+});
+it("blocks an already queued reminder when an independent application later uses the same email", async () => {
+    await transaction(db => { addStudent(db, "one"); });
+    await POST(request(payload(await preview())), undefined);
+    await transaction(db => {
+        const application = addStudent(db, "independent");
+        db.students.find(student => student.id === application.student_id)!.email = "one@example.com";
+        addApplication(db, application);
+    });
+    await processOutbox();
+    expect(send).not.toHaveBeenCalled();
+    expect((await readDatabase()).outbox[0]).toMatchObject({ status: "blocked", error_code: "REMINDER_SUPERSEDED" });
 });
 it("sends an applicable reminder through the existing outbox with provider tracking", async () => {
     await transaction(db => { addStudent(db, "one"); }); await POST(request(payload(await preview())), undefined);
