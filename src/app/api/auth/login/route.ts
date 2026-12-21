@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { route, RequestError } from "@/lib/http";
 import { canAccess, safeEqual, SESSION_COOKIE, signSession, type StaffUser } from "@/lib/security/session";
-import { readDatabase } from "@/lib/data/repository";
+import { readDatabaseFields } from "@/lib/data/repository";
 import { configuredAdministratorEmail, verifyStaffPassword } from "@/lib/security/staff-accounts";
 import { staffHomePath, staffRoleOptions } from "@/lib/security/staff-roles";
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export const POST = route(async (req) => {
         if (!safeEqual(password, allowedPassword)) throw invalid();
         user = { email: allowedEmail, name: "Admissions Administrator", role: "super_admin" };
     } else {
-        const account = (await readDatabase()).staffAccounts.find(account => account.email === email.trim().toLowerCase());
+        const account = (await readDatabaseFields(["staffAccounts"])).staffAccounts.find(account => account.email === email.trim().toLowerCase());
         const valid = await verifyStaffPassword(password, account?.password_hash);
         if (!account || !valid || !staffRoleOptions.some(role => role.value === account.role)) throw invalid();
         user = { email: account.email, name: account.name, role: account.role };

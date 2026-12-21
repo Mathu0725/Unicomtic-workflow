@@ -181,7 +181,7 @@ export const GET = route(async (req) => {
     },
     pending: db.outbox.filter((j) => j.status === "queued").length,
   });
-}, true, { readFields: ["queueControl", "integrations", "emailAccounts", "students", "registrations", "applications", "formSubmissions", "workshopBookings", "workshops", "customForms", "campaigns", "outbox"], fallbackToFullRead: true });
+}, true, { readFields: ["queueControl", "integrations", "emailAccounts", "students", "registrations", "applications", "formSubmissions", "workshopBookings", "workshops", "customForms", "campaigns", "outbox"] });
 export const POST = route(
   async (req) => {
     const body = await req.json();

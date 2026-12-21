@@ -2,14 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { route, RequestError } from "@/lib/http";
 import { databaseContext } from "@/lib/data/store";
-import { readDatabase } from "@/lib/data/repository";
+import { readDatabaseFields } from "@/lib/data/repository";
 import { googleRequest } from "@/lib/google/oauth";
 import { spreadsheetId } from "@/lib/google/sheets-service";
 
 export const dynamic = "force-dynamic";
 export const POST = route(
   async (req, { params }: { params: { id: string } }) => {
-    const snapshot = await readDatabase(),
+    const snapshot = await readDatabaseFields(["customForms", "integrations"]),
       form = snapshot.customForms.find((form) => form.id === params.id);
     if (!form) throw new RequestError("Form not found.", 404);
     if (!snapshot.integrations.google)

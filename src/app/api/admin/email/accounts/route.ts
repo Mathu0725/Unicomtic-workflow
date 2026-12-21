@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { route, RequestError } from "@/lib/http";
 import { databaseContext } from "@/lib/data/store";
-import { readDatabase, readDatabaseFields, transaction } from "@/lib/data/repository";
+import { readDatabaseFields, transaction } from "@/lib/data/repository";
 import { getSession } from "@/lib/security/session";
 import { encrypt } from "@/lib/security/secrets";
 import {
@@ -101,7 +101,7 @@ export const POST = route(
     const input = parsed.data,
       actor = getSession(req)!.email;
     if (input.action === "verify") {
-      const db = await readDatabase(),
+      const db = await readDatabaseFields(["emailAccounts"]),
         account = db.emailAccounts.find((account) => account.id === input.id);
       if (!account?.password)
         throw new RequestError(

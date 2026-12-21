@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readDatabase } from "@/lib/data/repository";
+import { readDatabaseFields } from "@/lib/data/repository";
 import { runScheduledQueue } from "@/lib/jobs/scheduled-queue";
 import { safeEqual } from "@/lib/security/session";
 import { route, RequestError } from "@/lib/http";
@@ -13,7 +13,7 @@ const trigger = route(async (req: NextRequest) => {
     if (!process.env.CRON_SECRET || !safeEqual(req.headers.get("authorization") || "", `Bearer ${process.env.CRON_SECRET}`))
         throw new RequestError("Unauthorized worker request.", 401, { code: "WORKER_UNAUTHORIZED" });
     if (req.nextUrl.searchParams.get("check") === "1") {
-        const db = await readDatabase();
+        const db = await readDatabaseFields(["integrations", "emailAccounts"]);
         try {
             if (db.integrations.google?.refresh_token) decrypt(db.integrations.google.refresh_token);
             if (db.integrations.smtp?.password) decrypt(db.integrations.smtp.password);

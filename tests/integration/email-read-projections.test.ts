@@ -19,6 +19,13 @@ vi.mock("../../src/lib/supabase/admin", () => ({ createAdminClient: () => ({
     return { data: row, error: null };
   } }) }) }),
   rpc: async (_name: string, args: any) => {
+    if (_name === "read_platform_state_fields") {
+      state.queries.push(["version", ...args.requested_fields.map((field: string) => `${field}:data->${field}`)].join(","));
+      if (state.failNextProjection) { state.failNextProjection = false; return { data: null, error: { code: "NETWORK" } }; }
+      if (state.error) return { data: null, error: { code: "NETWORK" } };
+      if (state.missing) return { data: null, error: null };
+      return { data: Object.fromEntries([["version", state.version], ...args.requested_fields.map((field: string) => [field, structuredClone(state.db[field] ?? null)])]), error: null };
+    }
     if (args.expected_version !== state.version) return { data: false, error: null };
     state.db = structuredClone(args.next_data); state.version++; state.writes++;
     return { data: true, error: null };
@@ -69,26 +76,25 @@ it("still checks admin authorization before reading any projected data", async (
   expect(state.queries).toHaveLength(0);
 });
 
-it("reads delivery activity from full state if its projection is unavailable", async () => {
+it("does not retry delivery activity with a full snapshot when its projection fails", async () => {
   const cookie = `${SESSION_COOKIE}=${signSession({ name: "Operator", email: "admin@example.test", role: "super_admin" })}`;
   const req = () => new NextRequest("http://localhost/api/admin/notifications", { headers: { cookie } });
-  const expected = await (await activity(req(), undefined)).json();
-  state.queries = []; state.failNextProjection = true;
+  state.failNextProjection = true;
   const response = await activity(req(), undefined);
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual(expected);
-  expect(state.queries).toHaveLength(2);
-  expect(state.queries[1]).toBe("version,data");
+  expect(response.status).toBe(503);
+  expect((await response.json()).code).toBe("DATABASE_UNAVAILABLE");
+  expect(state.queries).toHaveLength(1);
+  expect(state.queries[0]).not.toBe("version,data");
   expect(state.writes).toBe(0);
 });
 
-it("reports storage unavailable when both delivery activity reads fail", async () => {
+it("reports storage unavailable without a second delivery activity read", async () => {
   const cookie = `${SESSION_COOKIE}=${signSession({ name: "Operator", email: "admin@example.test", role: "super_admin" })}`;
   state.error = true;
   const response = await activity(new NextRequest("http://localhost/api/admin/notifications", { headers: { cookie } }), undefined);
   expect(response.status).toBe(503);
   expect((await response.json()).code).toBe("DATABASE_UNAVAILABLE");
-  expect(state.queries).toHaveLength(2);
+  expect(state.queries).toHaveLength(1);
   expect(state.writes).toBe(0);
 });
 

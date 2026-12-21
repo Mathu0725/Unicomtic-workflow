@@ -5,7 +5,7 @@ import { getDb, databaseContext } from "@/lib/data/store";
 import { googleConfig, googleRequest, hasDriveAccess } from "@/lib/google/oauth";
 import { googleSheetsService, spreadsheetId } from "@/lib/google/sheets-service";
 import { encrypt } from "@/lib/security/secrets";
-import { storageMode, readDatabase, transaction } from "@/lib/data/repository";
+import { storageMode, readDatabaseFields, transaction } from "@/lib/data/repository";
 import { AppError } from "@/lib/errors/app-error";
 import { resolveSmtpHost } from "@/lib/email/smtp-network";
 import { workshopTabReserved } from "@/lib/workshops/sheet-config";
@@ -14,17 +14,17 @@ export const GET = route(async () => {
     const db = getDb(), { google, smtp, ...settings } = db.integrations;
     const sheetOverrides = db.customForms.filter(form => form.google_sheets_config?.enabled).map(form => ({ formId: form.id, title: form.title, sheetId: form.google_sheets_config.sheet_id, sheetName: form.google_sheets_config.sheet_name }));
     return NextResponse.json({ success: true, settings, sheetOverrides, google: google ? { email: google.email, connected_at: google.connected_at, driveAccess: hasDriveAccess() } : null, smtp: smtp ? { ...smtp, password: undefined, passwordSaved: Boolean(smtp.password) } : null, oauthConfigured: googleConfig().ready, redirectUri: googleConfig().redirectUri, storageMode: storageMode() });
-}, true);
+}, true, { readFields: ["integrations", "customForms"] });
 export const POST = route(async req => {
     const body = await req.json();
     if (body.action === "save_smtp") await resolveSmtpHost(String(body.host || ""));
     if (body.action === "check_google") {
-        const snapshot = await readDatabase();
+        const snapshot = await readDatabaseFields(["integrations"]);
         await databaseContext.run(snapshot, () => googleRequest("https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId(String(body.sheetId || "")) + "?fields=spreadsheetId,properties.title"));
         return NextResponse.json({ success: true, message: "Google access and spreadsheet verified. Release blocked jobs in Email Center after checking the effective destination." });
     }
     if (body.action === "create_sheet") {
-        const title = z.string().trim().min(1).max(255).parse(body.title || "Unicom TIC Admissions"), snapshot = await readDatabase();
+        const title = z.string().trim().min(1).max(255).parse(body.title || "Unicom TIC Admissions"), snapshot = await readDatabaseFields(["integrations"]);
         let created: any;
         try { created = await databaseContext.run(snapshot, () => googleSheetsService.createSpreadsheet(title)); }
         catch (error) {

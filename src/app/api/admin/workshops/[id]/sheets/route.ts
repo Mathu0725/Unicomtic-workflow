@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { route, RequestError } from "@/lib/http";
 import { databaseContext } from "@/lib/data/store";
-import { readDatabase } from "@/lib/data/repository";
+import { readDatabaseFields } from "@/lib/data/repository";
 import { googleRequest } from "@/lib/google/oauth";
 import { spreadsheetId } from "@/lib/google/sheets-service";
 import { suggestedWorkshopTab } from "@/lib/workshops/sheet-config";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const POST = route(
   async (req, { params }: { params: { id: string } }) => {
     requireWorkshopSheetAdmin(req);
-    const db = await readDatabase(),
+    const db = await readDatabaseFields(["workshops", "integrations"]),
       workshop = db.workshops.find((item) => item.id === params.id);
     if (!workshop) throw new RequestError("Workshop not found.", 404);
     if (!db.integrations.google)

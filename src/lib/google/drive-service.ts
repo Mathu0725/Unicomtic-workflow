@@ -1,5 +1,5 @@
 import { getDb, databaseContext } from "../data/store";
-import { readDatabase, transaction } from "../data/repository";
+import { readDatabaseFields, transaction } from "../data/repository";
 import { RequestError } from "../http";
 import { googleRequest, hasDriveAccess } from "./oauth";
 import type { DocumentUpload } from "../documents/receipts";
@@ -29,7 +29,7 @@ export async function driveFile(id: string) {
 function isExistingFile(error: unknown) { return error instanceof RequestError && error.code === "DRIVE_FILE_EXISTS" || error instanceof Error && "code" in error && error.code === "DRIVE_FILE_EXISTS"; }
 
 export async function createDocumentsFolder() {
-  const snapshot = await readDatabase();
+  const snapshot = await readDatabaseFields(["integrations"]);
   const connection = databaseContext.run(snapshot, requireDriveAccess);
   const previous = snapshot.integrations.drive_documents;
   const id = previous?.google_email === connection.email ? previous.folder_id : await databaseContext.run(snapshot, generateDriveId);
