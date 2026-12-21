@@ -52,11 +52,20 @@ it("allows an imported candidate to verify and complete an open application with
   expect((await requestLink.json()).redirectTo).toBeUndefined();
   expect((await readDatabase()).outbox).toHaveLength(1);
   const body = { data: person(1), expectedFormVersion: form.updated_at }, context = { params: { slug: form.slug } }, headers = { "idempotency-key": "imported-candidate-open-application" };
-  expect((await customForm(request(`/api/forms/${form.slug}`, body), context)).status).toBe(409);
   expect((await customForm(request(`/api/forms/${form.slug}`, body, cookie, headers), context)).status).toBe(200);
   const unverified = await customForm(request(`/api/forms/${form.slug}`, body, "", headers), context);
   expect(unverified.headers.get("Idempotency-Replayed")).toBeNull();
+  expect(unverified.status).toBe(409);
   expect((await readDatabase()).students[0].nic).toBe(person(1).nic);
+});
+it("accepts an open application independently of an unverified imported registration", async () => {
+  await transaction(db => { db.students[0].nic = ""; db.students[0].nic_last_four = ""; db.registrations[0].source = GOOGLE_FORM_IMPORT_SOURCE; db.customForms[1].application_mode = "open"; });
+  const form = (await readDatabase()).customForms[1];
+  const response = await customForm(request(`/api/forms/${form.slug}`, { data: person(1) }), { params: { slug: form.slug } });
+  expect(response.status).toBe(200);
+  const db = await readDatabase();
+  expect(db.students[0].nic).toBe("");
+  expect(db.students.find(student => student.identity_scope === "open_application")).toMatchObject({ nic: person(1).nic });
 });
 
 it.each(["?ref=REG-UNKNOWN", "?nic=200012345601", ""])("rejects unauthenticated status lookups %s without exposing candidate details", async query => {

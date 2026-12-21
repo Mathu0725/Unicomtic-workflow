@@ -80,6 +80,32 @@ describe("Durable admissions, duplicate protection and workshop capacity", () =>
         await expect(transaction(() => canonicalStudent({ ...person(2), nic: person().nic }))).rejects.toMatchObject({ status: 409 });
         expect((await readDatabase()).students).toHaveLength(1);
     });
+    it("accepts open applications independently of registration details and limits each form to one email", async () => {
+        await transaction(db => submitCustomForm(form(db), person()));
+        const accepted = await transaction(db => {
+            const application = form(db, "application"); application.application_mode = "open";
+            return submitCustomForm(application, { ...person(), nic: person(2).nic, phone: person(2).phone });
+        });
+        let db = await readDatabase();
+        expect(db.students).toHaveLength(2);
+        expect(db.students.find(s => s.id === accepted.submission.student_id)).toMatchObject({ identity_scope: "open_application", nic: person(2).nic });
+        expect(db.students.find(s => s.id !== accepted.submission.student_id)?.nic).toBe(person().nic);
+        await expect(transaction(db => submitCustomForm(form(db, "application"), { ...person(2), email: person().email.toUpperCase() }))).rejects.toMatchObject({ status: 409, code: "DUPLICATE_APPLICATION" });
+        await transaction(db => submitCustomForm(form(db, "application"), { ...person(2), email: person(2).email }));
+        db = await readDatabase();
+        expect(db.applications).toHaveLength(2);
+        expect(db.formSubmissions.filter(s => s.form_id === db.customForms[1].id)).toHaveLength(2);
+        await expect(transaction(() => canonicalStudent(person()))).resolves.toMatchObject({ nic: person().nic });
+        await expect(transaction(() => canonicalStudent({ ...person(), nic: person(2).nic, phone: person(2).phone }, accepted.submission.student_id))).resolves.toMatchObject({ id: accepted.submission.student_id });
+    });
+    it("accepts only one open application when the same email is submitted concurrently", async () => {
+        const results = await Promise.allSettled([1, 2].map(n => transaction(db => {
+            const application = form(db, "application"); application.application_mode = "open";
+            return submitCustomForm(application, { ...person(n), email: person().email });
+        })));
+        expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+        expect((await readDatabase()).applications).toHaveLength(1);
+    });
     it("accepts a retried webhook response id exactly once", async () => {
         const first = await transaction(db => submitCustomForm(form(db), person(), { externalId: "google-response-123" }));
         const retry = await transaction(db => submitCustomForm(form(db), person(), { externalId: "google-response-123" }));

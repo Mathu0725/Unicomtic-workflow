@@ -29,13 +29,15 @@ const reference = (prefix: string) => `${prefix}-${new Date().getFullYear().toSt
 export function audit(action: string, entity: string, id: string, changes: any) {
     getDb().auditLogs.push({ id: randomUUID(), action, entity_name: entity, entity_id: id, user_email: "admissions-service", changes, created_at: now() });
 }
-export function canonicalStudent(data: Record<string, any>, verifiedStudentId?: string): Student {
+export function canonicalStudent(data: Record<string, any>, verifiedStudentId?: string, isolatedApplication = false): Student {
     const db = getDb(), email = normalizeEmail(data.email), nic = normalizeNic(data.nic), phone = normalizePhone(data.phone);
     const emailError = emailValidationMessage(email);
     if (emailError) throw new RequestError(emailError, 400, { errors: { email: emailError } });
     if (!nicRegex.test(nic) || !phoneRegex.test(phone) || String(data.fullName || "").trim().length < 3)
         throw new RequestError("Full name, valid email, NIC and Sri Lankan mobile number are required.");
-    const matches = db.students.filter(s => normalizeEmail(s.email) === email || normalizeNic(s.nic) === nic || normalizePhone(s.phone) === phone);
+    const verifiedIsolated = verifiedStudentId && db.students.find(s => s.id === verifiedStudentId && s.identity_scope === "open_application");
+    const candidates = verifiedIsolated ? [verifiedIsolated] : db.students.filter(s => s.identity_scope !== "open_application");
+    const matches = isolatedApplication ? [] : candidates.filter(s => normalizeEmail(s.email) === email || normalizeNic(s.nic) === nic || normalizePhone(s.phone) === phone);
     const imported = matches.length === 1 && matches[0].id === verifiedStudentId && !normalizeNic(matches[0].nic) && normalizeEmail(matches[0].email) === email && db.registrations.some(r => r.student_id === matches[0].id && r.source === GOOGLE_FORM_IMPORT_SOURCE);
     if (imported) {
         matches[0].nic = nic;
@@ -53,6 +55,7 @@ export function canonicalStudent(data: Record<string, any>, verifiedStudentId?: 
     if (!SRI_LANKA_DISTRICTS.some(d => d.name === district))
         throw new RequestError("Select a valid district.");
     const student: Student = { id: randomUUID(), full_name: String(data.fullName).trim(), name_with_initials: data.nameWithInitials || String(data.fullName).trim(), email, nic, nic_last_four: nic.slice(-4), phone, whatsapp: normalizePhone(data.whatsapp) || undefined, gender: data.gender || "Other", dob: data.dob || "", address: data.address || "", district, province: getProvinceForDistrict(district), created_at: now() };
+    if (isolatedApplication) student.identity_scope = "open_application";
     db.students.push(student);
     return student;
 }
@@ -242,7 +245,10 @@ export function submitCustomForm(form: CustomForm, input: Record<string, any>, o
     }
     if (Object.keys(errors).length)
         throw new RequestError("Please correct the highlighted fields.", 400, { errors });
-    const student = canonicalStudent(data, options.verifiedStudentId);
+    const openApplication = form.type === "application" && !formRequiresCandidateAccess(form);
+    if (openApplication && db.formSubmissions.some(sub => sub.form_id === form.id && normalizeEmail(sub.data.email || db.students.find(student => student.id === sub.student_id)?.email) === normalizeEmail(data.email)))
+        throw new RequestError("This email has already submitted an application for this form.", 409, { isDuplicate: true, code: "DUPLICATE_APPLICATION", action: "contact_admissions" });
+    const student = canonicalStudent(data, options.verifiedStudentId, openApplication && !options.verifiedStudentId);
     if (options.verifiedStudentId && student.id !== options.verifiedStudentId) throw new RequestError("Use the details of the candidate verified by this email link.", 403);
     const hadRegistration = db.registrations.some(registration => registration.student_id === student.id && registration.campaign_id === (form.campaign_id || db.campaigns.find(campaign => campaign.is_active)?.id));
     const reg = registrationFor(student, form.campaign_id, form.type !== "registration");

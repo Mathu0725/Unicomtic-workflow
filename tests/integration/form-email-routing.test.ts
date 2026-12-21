@@ -184,7 +184,9 @@ it("lets a previously registered candidate submit an open application without an
     reg.status = "registered";
   });
   expect((await application()).status).toBe(200);
-  expect((await readDatabase()).registrations).toHaveLength(1);
+  const db = await readDatabase();
+  expect(db.registrations).toHaveLength(2);
+  expect(db.registrations.filter(registration => registration.source === "direct_application")).toHaveLength(1);
 });
 it("opens a workshop form immediately after matching reference and email without granting tracking access", async () => {
   await transaction((db) => {

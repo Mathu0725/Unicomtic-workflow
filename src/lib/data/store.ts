@@ -39,6 +39,8 @@ export interface Course {
 
 export interface Student {
   id: string;
+  // Open applications have their own identity until staff verify any linkage.
+  identity_scope?: "open_application";
   full_name: string;
   name_with_initials: string;
   email: string;
