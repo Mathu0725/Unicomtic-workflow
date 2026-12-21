@@ -16,7 +16,7 @@ export class RequestError extends AppError {
         super(details.code || statusCode(status), message, status, details, details.retryable === true, details.action);
     }
 }
-type RouteOptions = { submission?: boolean; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; readFields?: readonly DatabaseField[] | ((req: NextRequest) => readonly DatabaseField[] | undefined); bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
+type RouteOptions = { submission?: boolean; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; readFields?: readonly DatabaseField[] | ((req: NextRequest) => readonly DatabaseField[] | undefined); fallbackToFullRead?: boolean; bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
 
 async function requestBody(req: NextRequest, limit: number) {
     const deadline = Date.now() + 15000;
@@ -97,7 +97,15 @@ export function route<T>(handler: (req: NextRequest, context: T) => Promise<Resp
             if (options.database === false) return await finish(await handler(freshRequest(), context));
             if (options.readOnly || ["GET", "HEAD"].includes(req.method) && !options.transactionalGet) {
                 const fields = typeof options.readFields === "function" ? options.readFields(req) : options.readFields;
-                const db = fields ? await readDatabaseFields(fields) : await readDatabase();
+                let db: DatabaseStore;
+                try {
+                    db = fields ? await readDatabaseFields(fields) : await readDatabase();
+                } catch (error) {
+                    if (!fields || !options.fallbackToFullRead || !(error instanceof AppError) || error.code !== "DATABASE_UNAVAILABLE") throw error;
+                    // Retry this read-only projection from fresh full state; never return partial records.
+                    recordEvent("PROJECTED_READ_FALLBACK", { status: 503 });
+                    db = await readDatabase();
+                }
                 if (options.candidate) requireCandidateAccess(db, req);
                 options.authorize?.(req, context, db);
                 return await finish(await databaseContext.run(db, () => handler(freshRequest(), context)));

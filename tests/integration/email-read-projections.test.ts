@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const state = vi.hoisted(() => ({ db: null as any, version: 7 as any, missing: false, error: false, queries: [] as string[], writes: 0 }));
+const state = vi.hoisted(() => ({ db: null as any, version: 7 as any, missing: false, error: false, failNextProjection: false, queries: [] as string[], writes: 0 }));
 vi.mock("../../src/lib/supabase/admin", () => ({ createAdminClient: () => ({
   from: () => ({ select: (columns: string) => ({ eq: () => ({ maybeSingle: async () => {
     state.queries.push(columns);
+    if (state.failNextProjection && columns !== "version,data") { state.failNextProjection = false; return { data: null, error: { code: "NETWORK" } }; }
     if (state.error) return { data: null, error: { code: "NETWORK" } };
     if (state.missing) return { data: null, error: null };
     const row: Record<string, unknown> = { version: state.version };
@@ -39,7 +40,7 @@ beforeEach(() => {
   state.db = structuredClone(initialDatabase());
   state.db.customForms.forEach((form: any) => { form.is_active = true; form.status = "published"; });
   state.db.outbox = [{ id: "history-retained", key: "manual:example", type: "email", status: "sent", created_at: new Date().toISOString(), completed_at: new Date().toISOString(), payload: { html: "x".repeat(100000), to: "student@example.test", subject: "Example", templateId: "application_invitation", manualBatchId: "test-batch" } }];
-  state.version = 7; state.missing = false; state.error = false; state.queries = []; state.writes = 0;
+  state.version = 7; state.missing = false; state.error = false; state.failNextProjection = false; state.queries = []; state.writes = 0;
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -66,6 +67,39 @@ it("still checks admin authorization before reading any projected data", async (
   const response = await manual(new NextRequest("http://localhost/api/admin/email/manual"), undefined);
   expect(response.status).toBe(401);
   expect(state.queries).toHaveLength(0);
+});
+
+it("reads delivery activity from full state if its projection is unavailable", async () => {
+  const cookie = `${SESSION_COOKIE}=${signSession({ name: "Operator", email: "admin@example.test", role: "super_admin" })}`;
+  const req = () => new NextRequest("http://localhost/api/admin/notifications", { headers: { cookie } });
+  const expected = await (await activity(req(), undefined)).json();
+  state.queries = []; state.failNextProjection = true;
+  const response = await activity(req(), undefined);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(expected);
+  expect(state.queries).toHaveLength(2);
+  expect(state.queries[1]).toBe("version,data");
+  expect(state.writes).toBe(0);
+});
+
+it("reports storage unavailable when both delivery activity reads fail", async () => {
+  const cookie = `${SESSION_COOKIE}=${signSession({ name: "Operator", email: "admin@example.test", role: "super_admin" })}`;
+  state.error = true;
+  const response = await activity(new NextRequest("http://localhost/api/admin/notifications", { headers: { cookie } }), undefined);
+  expect(response.status).toBe(503);
+  expect((await response.json()).code).toBe("DATABASE_UNAVAILABLE");
+  expect(state.queries).toHaveLength(2);
+  expect(state.writes).toBe(0);
+});
+
+it("does not retry or hide a corrupt delivery activity snapshot", async () => {
+  const cookie = `${SESSION_COOKIE}=${signSession({ name: "Operator", email: "admin@example.test", role: "super_admin" })}`;
+  state.version = "invalid";
+  const response = await activity(new NextRequest("http://localhost/api/admin/notifications", { headers: { cookie } }), undefined);
+  expect(response.status).toBe(500);
+  expect((await response.json()).code).toBe("STORAGE_CORRUPT");
+  expect(state.queries).toHaveLength(1);
+  expect(state.writes).toBe(0);
 });
 
 it("reads fresh changes and refuses undeclared field access instead of returning empty data", async () => {
