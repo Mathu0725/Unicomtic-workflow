@@ -89,6 +89,8 @@ export const GET = route(
       { headers: { "Cache-Control": "no-store" } },
     );
   },
+  false,
+  { readFields: ["customForms", "integrations", "workshops", "workshopBookings"] },
 );
 export const POST = route(
   async (

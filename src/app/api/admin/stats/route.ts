@@ -14,4 +14,4 @@ export const GET = route(async () => {
                 attendance: db.attendance.filter(a => students.has(a.student_id) && ["attended", "late"].includes(a.status)).length,
                 passed: db.examResults.filter(r => students.has(r.student_id) && r.is_passed).length };
         }) });
-}, true);
+}, true, { readFields: ["registrations", "applications", "students", "attendance", "selectionDecisions", "interviewCandidates", "examResults", "outbox", "customForms", "formSubmissions", "workshops", "workshopBookings"] });

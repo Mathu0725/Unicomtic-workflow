@@ -109,6 +109,6 @@ async function handlePOST(req: NextRequest) {
   }
 }
 
-export const GET = route(handleGET, true);
+export const GET = route(handleGET, true, { readFields: ["registrations", "students", "applications"] });
 
 export const POST = route(handlePOST, true);
