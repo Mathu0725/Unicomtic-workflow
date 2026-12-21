@@ -225,9 +225,17 @@ export async function readDatabaseFields(fields: readonly DatabaseField[]): Prom
     let db: DatabaseStore;
     if (storageMode() !== "supabase") db = await readDatabase();
     else {
-        const { data, error } = await createAdminClient().from("platform_state")
-            .select(["version", ...selected.map(field => `${field}:data->${field}`)].join(","))
-            .eq("id", "admissions").maybeSingle();
+        const client = createAdminClient();
+        // Expand the snapshot once when projecting multiple fields.
+        let result = selected.length > 1
+            ? await client.rpc("read_platform_state_fields", { requested_fields: selected })
+            : { data: null, error: { code: "PGRST202" } };
+        if (result.error?.code === "PGRST202") {
+            result = await client.from("platform_state")
+                .select(["version", ...selected.map(field => `${field}:data->${field}`)].join(","))
+                .eq("id", "admissions").maybeSingle();
+        }
+        const { data, error } = result;
         if (error) throw new AppError("DATABASE_UNAVAILABLE", "Admissions storage is temporarily unavailable. Please retry.", 503, {}, true, "retry");
         if (!data) {
             if (process.env.NODE_ENV === "production" && process.env.ALLOW_DATABASE_INITIALIZE !== "true") throw new AppError("STORAGE_MISSING", "Admissions records are missing. Contact admissions.", 503);
@@ -293,6 +301,7 @@ export async function readSubmissionReceipt(keyHash: string): Promise<Submission
 export async function tryIdleQueueWorkerTick(): Promise<"idle" | "already_running" | "needs_processing" | "unsupported"> {
     if (storageMode() !== "supabase") return "unsupported";
     const { data, error } = await createAdminClient().rpc("try_idle_queue_worker_tick");
-    if (error) return "unsupported";
+    if (error?.code === "PGRST202") return "unsupported";
+    if (error) throw new AppError("DATABASE_UNAVAILABLE", "Admissions storage is temporarily unavailable. The scheduled queue will retry.", 503, {}, true, "retry");
     return data === "idle" || data === "already_running" || data === "needs_processing" ? data : "unsupported";
 }

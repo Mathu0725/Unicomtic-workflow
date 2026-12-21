@@ -132,6 +132,13 @@ it("skips a Supabase tick when another worker owns the lease", async () => {
     expect(await runScheduledQueue()).toMatchObject({ skipped: true, reason: "already_running" });
     expect(dispatch).not.toHaveBeenCalled();
 });
+it("does not start a heavier transaction when the idle RPC times out", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co");
+    idleTick.mockResolvedValueOnce({ data: null, error: { code: "57014" } });
+    await expect(runScheduledQueue()).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
+    expect(idleTick).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+});
 it.each(["queued", "sending"] as const)("processes %s jobs instead of taking the idle path", async status => {
     await addJob(status);
     await runScheduledQueue();
