@@ -57,6 +57,10 @@ export default function EmailDeliveryActivity({
           </p>
         </div>
         <button type="button" className="text-xs font-semibold text-blue-700 underline" onClick={() => void queue.reload()}>Refresh activity</button>
+        <button type="button" className="text-xs font-semibold text-blue-700 underline" disabled={busy || !queue.data?.retryEmailIds?.length} onClick={() => {
+          const ids: string[] = queue.data?.retryEmailIds || [];
+          if (window.confirm(`Retry ${ids.length} failed, blocked or not-confirmed emails across all filters? Verify in Gmail Sent / SMTP logs that each not-confirmed email was not accepted; retrying one already accepted may send a duplicate. Repair blocked accounts first. Continue only after checking provider records.`)) void run("/api/admin/notifications", { action: "retry_email_batch", jobIds: ids, confirmProviderChecked: true });
+        }}>Retry failed emails ({queue.data?.retryEmailIds?.length || 0}{(queue.data?.retryEmailTotal || 0) > 500 ? ` of ${queue.data.retryEmailTotal}` : ""})</button>
         <button
           className="text-xs font-semibold text-blue-700 underline"
           disabled={busy}
@@ -67,6 +71,7 @@ export default function EmailDeliveryActivity({
           Retry blocked jobs after repair
         </button>
       </div>
+      <p className="text-xs text-slate-500">Bulk retry includes failed, blocked and not-confirmed email across all filters, up to 500 at a time. Invalid or outdated jobs are skipped. Repair sender accounts and verify not-confirmed emails before retrying.</p>
       <Notice error>{queue.error}</Notice>
       {queue.data?.worker?.stale && (
         <Notice>

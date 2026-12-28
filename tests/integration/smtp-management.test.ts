@@ -599,6 +599,25 @@ it("does not use fallback for uncertain delivery; verification is required befor
     ),
   ).toBe(true);
 });
+it("bulk retries only selected, eligible email jobs after provider verification", async () => {
+  await transaction(db => {
+    for (const [key, status, code, type] of [["a", "uncertain", "SEND_UNCERTAIN", "email"], ["b", "blocked", "SMTP_AUTH_FAILED", "email"], ["c", "failed", "CANDIDATE_CONTACT_CHANGED", "email"], ["d", "sent", "", "email"], ["e", "failed", "", "sheet"]] as const) {
+      const job = enqueue(db, type, `batch-${key}`, { to: `${key}@example.com`, subject: "Saved", html: "Saved" });
+      job.status = status; job.error_code = code || undefined;
+    }
+  });
+  const jobs = (await readDatabase()).outbox;
+  const ids = jobs.map(j => j.id);
+  expect((await queueAction(req("/api/admin/notifications", { action: "retry_email_batch", jobIds: ids }), {})).status).toBe(400);
+  mocks.send.mockResolvedValue({ success: false, failureKind: "permanent", errorCode: "RECIPIENT_REJECTED" });
+  const response = await queueAction(req("/api/admin/notifications", { action: "retry_email_batch", jobIds: ids, confirmProviderChecked: true }), {});
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ retried: 2, skipped: 3 });
+  const updated = await readDatabase();
+  expect(updated.outbox.find(j => j.key === "batch-c")?.error_code).toBe("CANDIDATE_CONTACT_CHANGED");
+  expect(updated.outbox.find(j => j.key === "batch-d")?.status).toBe("sent");
+  expect(updated.auditLogs.some(log => log.action === "EMAIL_BATCH_RETRY_REQUESTED")).toBe(true);
+});
 it("applies account caps across concurrent workers, shares aliases, and recovers after 24 hours", async () => {
   const a = await add({
       username: "s.e.n.d.e.r+portal@gmail.com",

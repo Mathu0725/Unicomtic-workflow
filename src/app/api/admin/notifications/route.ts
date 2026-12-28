@@ -21,6 +21,7 @@ import { emailJobStatus } from "@/lib/email/job-status";
 import { renderNotification } from "@/lib/email/notification-templates";
 import { findPublicForm } from "@/lib/forms/public-links";
 export const dynamic = "force-dynamic";
+const noRetryCodes = ["DECISION_SUPERSEDED", "CANDIDATE_CONTACT_CHANGED", "TEMPLATE_INVALID", "FORM_CAMPAIGN_CONTACT_CHANGED", "CANDIDATE_EXPORT_CHANGED", "REMINDER_SUPERSEDED"];
 export const GET = route(async (req) => {
   const db = getDb(),
     lastSeen = db.queueControl.last_worker_at || 0,
@@ -153,6 +154,8 @@ export const GET = route(async (req) => {
     );
   return NextResponse.json({
     success: true,
+    retryEmailIds: db.outbox.filter(job => job.type === "email" && ["failed", "blocked", "uncertain"].includes(job.status) && !noRetryCodes.includes(job.error_code || "")).slice(0, 500).map(job => job.id),
+    retryEmailTotal: db.outbox.filter(job => job.type === "email" && ["failed", "blocked", "uncertain"].includes(job.status) && !noRetryCodes.includes(job.error_code || "")).length,
     jobs: jobs.slice((page - 1) * pageSize, page * pageSize),
     total: jobs.length,
     page,
@@ -342,6 +345,19 @@ export const POST = route(
         },
         created_at: new Date().toISOString(),
       });
+    } else if (body.action === "retry_email_batch") {
+      const input = z.object({ jobIds: z.array(z.string().min(1).max(200)).min(1).max(500), confirmProviderChecked: z.literal(true) }).parse(body);
+      const db = getDb(), ids = new Set(input.jobIds);
+      const candidates = new Map(reminderCohorts(db).candidates.map(c => [c.id, c]));
+      let retried = 0;
+      for (const job of db.outbox) {
+        if (!ids.has(job.id) || job.type !== "email" || !["failed", "blocked", "uncertain"].includes(job.status)) continue;
+        if (noRetryCodes.includes(job.error_code || "") || !reminderMatches(job, candidates) || !decisionJobIsCurrent(db, job) || sheetTargetChanged(db, job)) continue;
+        job.status = "queued"; job.next_attempt_at = undefined; job.attempts = 0; job.error = undefined; job.error_code = undefined; job.repair_action = undefined;
+        retried++;
+      }
+      db.auditLogs.push({ id: crypto.randomUUID(), user_email: getSession(req)!.email, action: "EMAIL_BATCH_RETRY_REQUESTED", entity_name: "outbox", entity_id: "batch", changes: { requested: ids.size, retried, providerChecked: true }, created_at: new Date().toISOString() });
+      return NextResponse.json({ success: true, message: `${retried} emails queued for retry; ${ids.size - retried} skipped because their status or eligibility changed.`, retried, skipped: ids.size - retried });
     } else if (body.action === "release_blocked") {
       let released = 0;
       for (const job of getDb().outbox.filter((j) => j.status === "blocked")) {
