@@ -6,7 +6,7 @@ type Props = { busy: boolean; run: (body: unknown) => Promise<unknown>; studentI
 export function SmsHistory({ busy, run, studentId = "", campaignId = "", clearScope }: Props) {
   const [page, setPage] = useState(1), [search, setSearch] = useState(""), [status, setStatus] = useState(""), [kind, setKind] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState("");
   const params = new URLSearchParams({ page: String(page), search, status, kind, from, to, studentId, campaign: campaignId });
-  const { data, error, reload } = useLiveData(`/api/admin/sms/history?${params}`, 0);
+  const { data, error, reload } = useLiveData(`/api/admin/sms/history?${params}`, 15000);
   const update = (setter: (value: string) => void, value: string) => { setPage(1); setter(value); };
   const resolve = async (id: string, outcome: "accepted" | "failed") => {
     if (!window.confirm(`Have you checked Text.lk and confirmed this message was ${outcome === "accepted" ? "accepted" : "not accepted"}?`)) return;
@@ -14,7 +14,8 @@ export function SmsHistory({ busy, run, studentId = "", campaignId = "", clearSc
     if (result) await reload();
   };
   return <div className="space-y-3">
-    <p className="text-xs text-slate-500">Accepted means the provider accepted the request; handset delivery is not verified. Check uncertain messages with Text.lk before resolving them. SMS history, including unresolved entries, is automatically removed after 90 days.</p>
+    <p className="text-xs text-slate-500">History refreshes every 15 seconds while open. Accepted means the provider accepted the request; handset delivery is not verified. Check uncertain messages with Text.lk before resolving them. SMS history, including unresolved entries, is automatically removed after 90 days.</p>
+    <button type="button" className="text-sm font-semibold text-blue-700 underline" onClick={() => void reload()}>Refresh history</button>
     {(studentId || campaignId) && <p className="rounded bg-blue-50 p-2 text-sm">{studentId ? "Showing linked messages for this student. Direct-number messages are not linked to students." : "Showing messages for the selected campaign."} <button type="button" className="font-semibold text-blue-700 underline" onClick={clearScope}>Show all messages</button></p>}
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
       <label className="text-xs font-semibold">Name, number or campaign<input className={inputClass} value={search} onChange={e => update(setSearch, e.target.value)} /></label>
