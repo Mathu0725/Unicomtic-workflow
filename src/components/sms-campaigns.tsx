@@ -12,6 +12,7 @@ export function SmsCampaigns({ campaigns, worker, unitPrice, busy, run, reload }
       {worker?.providerRetryAt && <p className="font-semibold text-amber-800">Sending is temporarily paused after a provider error. The worker will check again after {new Date(worker.providerRetryAt).toLocaleString("en-GB", { timeZone: "Asia/Colombo" })}. Review uncertain messages before retrying them.</p>}
       {worker?.lastErrorAt && (!worker.lastProcessedAt || worker.lastErrorAt > worker.lastProcessedAt) && <p className="font-semibold text-red-700">The SMS worker reported an error. Check the server logs and Text.lk configuration.</p>}
       <button type="button" className="font-semibold text-blue-700 underline" onClick={() => void reload()}>Refresh status</button>
+      <p className="mt-1 text-xs text-slate-600">Updates every 15 seconds while Campaigns is open. Accepted means Text.lk accepted the request; handset delivery is not verified.</p>
     </div>
     {!campaigns.length && <p className="text-sm text-slate-500">No SMS campaigns yet.</p>}
     {campaigns.map(campaign => <article key={campaign.id} className="space-y-2 rounded-lg border p-3 text-sm">

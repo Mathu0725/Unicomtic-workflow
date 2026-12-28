@@ -21,6 +21,12 @@ export default function SmsPage() {
   const [historyStudentId, setHistoryStudentId] = useState("");
   const [historyCampaignId, setHistoryCampaignId] = useState("");
   const { data, error: loadError, reload } = useLiveData(`/api/admin/sms?kind=${kind}`, 0);
+  useEffect(() => {
+    if (tab !== "campaigns") return;
+    void reload();
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, 15000);
+    return () => clearInterval(timer);
+  }, [tab, reload]);
   const [error, setError] = useState(""), [message, setMessage] = useState(""), [busy, setBusy] = useState(false), [preview, setPreview] = useState<Preview | null>(null), [attempt, setAttempt] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [testPhone, setTestPhone] = useState(""), [testAttempt, setTestAttempt] = useState("");
