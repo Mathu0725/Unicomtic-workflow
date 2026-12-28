@@ -27,6 +27,25 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }); });
+it("processes multiple slow SMS within the worker window without resending", async () => {
+  await transaction(db => {
+    for (let i = 0; i < 4; i++) smsState(db).jobs.push({ id: `slow-${i}`, campaignId: "slow", kind: "direct", candidateId: `direct:${i}`, phone: "94771234567", body: "Hello", templateBody: "Hello", sender: "UnicomTIC", segments: 1, createdAt: new Date().toISOString(), status: "queued" });
+  });
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const fetchMock = vi.fn().mockImplementation(async () => {
+    now += 11000;
+    return new Response(JSON.stringify({ status: true }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    expect((await runSmsQueue()).processed).toBe(3);
+    expect(smsState(await readDatabase()).jobs.map(j => j.status)).toEqual(["accepted", "accepted", "accepted", "queued"]);
+    await runSmsQueue();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(smsState(await readDatabase()).jobs.every(j => j.status === "accepted")).toBe(true);
+  } finally { clock.mockRestore(); }
+});
 
 it("pauses, resumes and cancels only queued campaign messages", async () => {
   await transaction(db => smsState(db).templates.push({ id: "direct", name: "Direct", kind: "direct", body: "Hello", active: true, updatedAt: new Date().toISOString() }));

@@ -35,7 +35,9 @@ export async function smsWorkerHasWork(now = Date.now()) {
 
 export async function runSmsQueue(limit = 25, now = Date.now()) {
   const token = process.env.TEXTLK_API_TOKEN;
-  const deadline = Date.now() + 10000;
+  // Allow multiple slow provider/database round trips while leaving time for
+  // email and sheet work in the shared scheduler invocation.
+  const deadline = Date.now() + 25000;
   await transaction(db => {
     const state = smsState(db);
     for (const job of state.jobs) if (job.status === "queued" && smsExpiry(job) <= now) { job.status = "expired"; job.completedAt = new Date(now).toISOString(); job.error = "Message expired before it could be sent."; }
