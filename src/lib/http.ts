@@ -16,7 +16,7 @@ export class RequestError extends AppError {
         super(details.code || statusCode(status), message, status, details, details.retryable === true, details.action);
     }
 }
-type RouteOptions = { submission?: boolean; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; readFields?: readonly DatabaseField[] | ((req: NextRequest) => readonly DatabaseField[] | undefined); bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
+type RouteOptions = { submission?: boolean; conflictRetries?: number; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; readFields?: readonly DatabaseField[] | ((req: NextRequest) => readonly DatabaseField[] | undefined); bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
 
 async function requestBody(req: NextRequest, limit: number) {
     const deadline = Date.now() + 15000;
@@ -137,7 +137,7 @@ export function route<T>(handler: (req: NextRequest, context: T) => Promise<Resp
                     db.submissionReceipts.push({ key_hash: keyHash, request_hash: requestHash, status: result.status, response: await result.clone().json(), expires_at: Date.now() + 86400000 });
                 }
                 return result;
-            }, { maxConflictRetries: options.submission ? 12 : 0 });
+            }, { maxConflictRetries: options.submission ? 12 : options.conflictRetries || 0 });
             // A durable worker owns provider calls. Applicants wait only for their database commit.
             if (options.processJobs && response.status < 400) {
                 try { await processOutbox(40, 5000); }
