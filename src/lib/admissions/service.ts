@@ -5,6 +5,7 @@ import { nicRegex, phoneRegex } from "../validations/registration";
 import { RequestError } from "../http";
 import { enqueue, queueSheet } from "../jobs/outbox";
 import { submissionSheetRow } from "../google/submission-row";
+import { queueProvinceApplication } from "../google/province-applications";
 import { renderEmailTemplate } from "../email/template-engine";
 import { formSheetTarget } from "../google/sheet-target";
 import { documentAnswer, documentUrl, type DocumentUpload } from "../documents/receipts";
@@ -184,6 +185,7 @@ export function notifySubmission(student: Student, reg: Registration, app?: Appl
                 queueMessage(`submission:${sub?.id || app?.id || reg.id}:admin:${email}`, { to: email, ...adminMessage, subject: problem ? "Template needs review" : adminMessage.subject, html: problem ? "" : adminMessage.html, smtpAccountId: form?.email_automation.admin_account_id, fallbackSmtpAccountId: form?.email_automation.admin_fallback_account_id, templateVersion: usesFormTemplate ? form!.updated_at : adminMessage.templateVersion, templateId: usesFormTemplate ? `form:${form!.id}:admin` : adminMessage.templateId, text: undefined, formId: form?.id, sourceId: sub?.id, notificationEvent: "staff_alert", candidateContext }, problem);
     }
     const row = submissionSheetRow(student, reg, app, sub);
+    if (app) queueProvinceApplication(db, student, reg, app, sub);
     const target = formSheetTarget(db.integrations, form, app ? "applications" : "registrations");
     if (target?.auto_sync)
         queueSheet(db, target.sheet_id, target.sheet_name, row, sub?.id);

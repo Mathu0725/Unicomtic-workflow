@@ -71,6 +71,7 @@ export default function DistrictAnalyticsPage() {
       </div>
 
       <Notice error>{error}</Notice>
+      {selectedProvince === "All" && selectedDistrict === "All" && data.unknownApplicationDistricts > 0 && <Notice>{data.unknownApplicationDistricts} applications have a missing or unrecognized district and need review. They are not included in the district totals below.</Notice>}
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
@@ -89,6 +90,13 @@ export default function DistrictAnalyticsPage() {
           <span className="text-xs font-semibold text-slate-500">Workshop Participants</span>
           <p className="text-3xl font-extrabold text-emerald-900 mt-1">{totalAtt}</p>
           <span className="text-xs text-emerald-600 font-semibold mt-1 block">IDs Issued</span>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h2 className="font-bold text-slate-900">Applications by province</h2>
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          {SRI_LANKA_PROVINCES.filter(p => selectedProvince === "All" || p === selectedProvince).map(p => <div key={p} className="rounded-lg bg-slate-50 p-3 text-sm"><span>{p}</span><strong className="float-right">{filteredData.filter((d: any) => d.province === p).reduce((sum: number, d: any) => sum + d.applications, 0)}</strong></div>)}
         </div>
       </div>
 
@@ -139,4 +147,3 @@ export default function DistrictAnalyticsPage() {
     </div>
   );
 }
-

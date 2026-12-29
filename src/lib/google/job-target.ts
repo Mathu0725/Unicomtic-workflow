@@ -6,6 +6,7 @@ const id = (value: unknown) => typeof value === "string" ? value.match(/\/spread
 /** Unbound legacy exports retain their explicit destination; known portal exports follow their configured binding. */
 export function sheetTargetChanged(db: DatabaseStore, job: OutboxJob) {
     if (job.type !== "sheet") return false;
+    if (job.payload.provinceApplication) return !db.integrations.application_sheet_id || id(job.payload.sheetId) !== id(db.integrations.application_sheet_id);
     if (job.payload.workshopId) {
         const target=workshopSheetTarget(db.workshops.find(workshop=>workshop.id===job.payload.workshopId));
         return !target||id(job.payload.sheetId)!==id(target.sheet_id)||sheetTabKey(job.payload.sheetName||"")!==sheetTabKey(target.sheet_name)||job.payload.workshopSheetVersion!==target.version;
