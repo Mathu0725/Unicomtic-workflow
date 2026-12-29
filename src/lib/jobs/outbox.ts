@@ -20,6 +20,8 @@ import { workshopEmailProblem } from "../workshops/email-policy";
 import { submissionSheetIdentity } from "../google/submission-row";
 import { decisionJobIsCurrent } from "../admissions/decision-notifications";
 import { syncFormResponses } from "../google/form-response-sync";
+import { syncProvinceView } from "../google/province-view";
+import { syncResponseCounts } from "../google/response-counts";
 import { importEmailReadyAt } from "./import-pacing";
 export function enqueue(db: DatabaseStore, type: OutboxJob["type"], key: string, payload: Record<string, any>) {
     const existing = db.outbox.find(j => j.key === key);
@@ -103,6 +105,11 @@ export async function processOutbox(limit = 120, timeBudgetMs = 45000, onlyJobId
                     item.status = item.type === "email" ? "uncertain" : "queued";
                     item.error = item.type === "email" ? "Worker interrupted. Check provider before retrying this email." : "Worker interrupted. Spreadsheet references will be reconciled on retry.";
                 }
+            // Recovered sheet jobs need the same destination and version check
+            // before they can be claimed again.
+            for (const item of db.outbox.filter(j => j.status === "queued" && j.type === "sheet")) if (sheetTargetChanged(db, item)) {
+                item.status = "blocked"; item.error_code = "SHEET_DESTINATION_CHANGED"; item.error = "The export destination or format changed. Queue a new export from Sheets Synchronization."; item.repair_action = "repair_configuration";
+            }
             for (const item of db.outbox.filter(j=>j.status==="queued"&&j.type==="sheet"&&j.payload.workshopId)) {
                 const row=workshopBookingSheetRow(db,item.payload.bookingId);
                 if(row&&row.workshopId===item.payload.workshopId)item.payload.rows=[row];
@@ -139,7 +146,7 @@ export async function processOutbox(limit = 120, timeBudgetMs = 45000, onlyJobId
                 ));
                 return { jobs: [] as OutboxJob[], waitMs: readyTimes.length ? readyTimes.reduce((min, value) => Math.min(min, value), Infinity) - now : 0 };
             }
-            const responseGroup = (job: OutboxJob) => job.payload.cleanExport && job.payload.sourceId ? db.formSubmissions.find(sub => sub.id === job.payload.sourceId)?.form_id || `missing:${job.payload.sourceId}` : "";
+            const responseGroup = (job: OutboxJob) => job.payload.provinceView ? `province:${job.payload.provinceFormId}:${job.payload.provinceSourceTab}:${job.payload.province}` : job.payload.cleanExport && job.payload.sourceId ? db.formSubmissions.find(sub => sub.id === job.payload.sourceId)?.form_id || `missing:${job.payload.sourceId}` : "";
             const candidates = next.type === "sheet" ? db.outbox.filter(j => due(j) && j.type === "sheet" && j.payload.sheetId === next.payload.sheetId && j.payload.sheetName === next.payload.sheetName && j.payload.workshopId === next.payload.workshopId && responseGroup(j) === responseGroup(next)).slice(0, Math.min(100, limit - processed)) : [next];
             const batch: OutboxJob[] = [];
             let bytes = 0;
@@ -205,7 +212,11 @@ export async function processOutbox(limit = 120, timeBudgetMs = 45000, onlyJobId
             }
             const rows = jobs.flatMap(item => item.payload.rows);
             let res;
-            if (job.payload.workshopId) res = await googleSheetsService.syncWorkshopBookings(job.payload.sheetId,job.payload.sheetName,job.payload.workshopId,rows);
+            if (job.payload.provinceView) {
+                res = await syncProvinceView(job.payload.sheetId, job.payload.provinceSourceTab, job.payload.sheetName, job.payload.province);
+                if (res.success) res = await syncResponseCounts(job.payload.sheetId, job.payload.provinceSourceTab);
+            }
+            else if (job.payload.workshopId) res = await googleSheetsService.syncWorkshopBookings(job.payload.sheetId,job.payload.sheetName,job.payload.workshopId,rows);
             else if (job.payload.cleanExport && job.payload.sourceId) {
                 const submissions = jobs.map(item => db.formSubmissions.find(sub => sub.id === item.payload.sourceId));
                 const form = db.customForms.find(item => item.id === submissions[0]?.form_id);

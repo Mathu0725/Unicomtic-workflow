@@ -154,7 +154,7 @@ export default function SheetsSyncPage() {
 
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
         <h2 className="text-base font-bold text-slate-900">Applications by province</h2>
-        <p className="text-xs text-slate-500 my-3">Queue existing applications into province tabs in each form's configured spreadsheet, or the admissions spreadsheet for applications without a form. New applications sync automatically when enabled. Unknown districts go to Needs review.</p>
+        <p className="text-xs text-slate-500 my-3">Create response views by province and a district and province count sheet in each form's configured spreadsheet. The views show the same columns and values as the response tab and update as it changes. Applications without a linked form response cannot be included. Existing Applications tabs are preserved. Unrecognized districts go to Needs review.</p>
         <button onClick={() => triggerSync("province-applications")} disabled={syncingType !== null} className="py-2.5 px-4 rounded-xl bg-indigo-600 text-white font-bold text-xs disabled:bg-indigo-400">
           {syncingType === "province-applications" ? "Queueing…" : "Sync existing applications by province"}
         </button>
