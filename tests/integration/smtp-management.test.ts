@@ -437,7 +437,8 @@ it("atomically queues two forms' receipts and staff alerts with their selected a
       .filter((job) => job.payload.notificationEvent === "staff_alert")
       .every((job) => job.email_account_id === primary.id),
   ).toBe(true);
-  expect(db.outbox.filter((job) => job.type === "sheet")).toHaveLength(2);
+  expect(db.outbox.filter((job) => job.type === "sheet" && !job.payload.provinceApplication)).toHaveLength(2);
+  expect(db.outbox.filter((job) => job.payload.provinceApplication)).toHaveLength(1);
   await transaction((db) => {
     const form = db.customForms[0];
     form.email_automation.send_applicant_email = false;
@@ -453,7 +454,8 @@ it("atomically queues two forms' receipts and staff alerts with their selected a
   expect(after.outbox.filter((job) => job.type === "email")).toHaveLength(
     db.outbox.filter((job) => job.type === "email").length,
   );
-  expect(after.outbox.filter((job) => job.type === "sheet")).toHaveLength(3);
+  expect(after.outbox.filter((job) => job.type === "sheet" && !job.payload.provinceApplication)).toHaveLength(3);
+  expect(after.outbox.filter((job) => job.payload.provinceApplication)).toHaveLength(1);
 });
 it("pins default at enqueue and isolates a broken account from another account and Sheets", async () => {
   const a = await add(),
