@@ -38,7 +38,7 @@ export default function SheetsSyncPage() {
     fetchSyncStatus();
   }, []);
 
-  const triggerSync = async (type: "registrations" | "applications") => {
+  const triggerSync = async (type: "registrations" | "applications" | "province-applications") => {
     setSyncingType(type);
     setBanner(null);
 
@@ -61,6 +61,18 @@ export default function SheetsSyncPage() {
     } finally {
       setSyncingType(null);
     }
+  };
+
+  const retryJob = async (id: string) => {
+    setSyncingType(id);
+    setBanner(null);
+    try {
+      await apiResponse("/api/admin/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "retry", jobId: id }) });
+      setBanner({ type: "success", message: "Export queued for retry." });
+      await fetchSyncStatus();
+    } catch (err) {
+      setBanner({ type: "error", message: err instanceof Error ? err.message : "Could not retry export." });
+    } finally { setSyncingType(null); }
   };
 
   return (
@@ -140,6 +152,14 @@ export default function SheetsSyncPage() {
         </div>
       </div>
 
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+        <h2 className="text-base font-bold text-slate-900">Applications by province</h2>
+        <p className="text-xs text-slate-500 my-3">Queue existing applications into separate province tabs in the configured applications spreadsheet. New applications are queued automatically. Unknown districts go to Needs review.</p>
+        <button onClick={() => triggerSync("province-applications")} disabled={syncingType !== null} className="py-2.5 px-4 rounded-xl bg-indigo-600 text-white font-bold text-xs disabled:bg-indigo-400">
+          {syncingType === "province-applications" ? "Queueing…" : "Sync existing applications by province"}
+        </button>
+      </div>
+
       {/* Sync Log Stream */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
         <h2 className="text-sm font-bold text-slate-900 mb-4">Synchronization History & Reconciliation Logs</h2>
@@ -166,6 +186,7 @@ export default function SheetsSyncPage() {
                       {job.status.toUpperCase()}
                     </span>
                     {job.error_message && <p className="mt-1 text-red-700">{job.error_message}</p>}
+                    {job.payload?.provinceApplication && ["failed", "blocked"].includes(job.status) && <button disabled={syncingType !== null} onClick={() => retryJob(job.id)} className="mt-1 text-blue-700 underline disabled:text-slate-400">Retry export</button>}
                   </td>
                   <td className="p-3 text-slate-400">{new Date(job.created_at).toLocaleString()}</td>
                 </tr>

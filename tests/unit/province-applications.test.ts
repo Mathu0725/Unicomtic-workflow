@@ -1,0 +1,29 @@
+import { describe, expect, it, vi } from "vitest";
+vi.mock("../../src/lib/jobs/outbox", () => ({ enqueue: vi.fn((_db, _type, key, payload) => ({ key, payload, status: "queued" })) }));
+import { applicationProvince, queueProvinceApplication } from "../../src/lib/google/province-applications";
+import { sheetTargetChanged } from "../../src/lib/google/job-target";
+
+describe("province application exports", () => {
+  const db: any = { integrations: { application_sheet_id: "sheet123" } };
+  const student: any = { full_name: "Test", district: "  jaffna ", email: "a@example.test", phone: "1", nic: "x" };
+  const reg: any = { reference_no: "REG-1" };
+  const app: any = { id: "id1", application_no: "APP-1", status: "submitted", ol_results: {}, al_results: {}, emergency_contact: {} };
+  it("maps districts without defaulting unknown values to Western", () => {
+    expect(applicationProvince("  jaffna ")).toBe("Northern");
+    expect(applicationProvince("unknown")).toBeUndefined();
+  });
+  it("queues a stable application identity with all form answers", () => {
+    const sub: any = { id: "sub", form_id: "form", data: { answer: "value" } };
+    const job: any = queueProvinceApplication(db, student, reg, app, sub);
+    expect(job.payload.sheetName).toBe("Applications - Northern");
+    expect(job.payload.rows[0]).toMatchObject({ referenceNo: "APP-1", submissionId: "sub", answer: "value", province: "Northern" });
+    expect(queueProvinceApplication(db, student, reg, app, sub)?.key).toBe(job.key);
+    expect(sheetTargetChanged(db, { type: "sheet", payload: job.payload } as any)).toBe(false);
+    expect(sheetTargetChanged({ integrations: { application_sheet_id: "other" } } as any, { type: "sheet", payload: job.payload } as any)).toBe(true);
+  });
+  it("sends unknown districts for review and does not queue without a destination", () => {
+    const job: any = queueProvinceApplication(db, { ...student, district: "" }, reg, app);
+    expect(job.payload.sheetName).toBe("Applications - Needs review");
+    expect(queueProvinceApplication({ integrations: {} } as any, student, reg, app)).toBeNull();
+  });
+});
