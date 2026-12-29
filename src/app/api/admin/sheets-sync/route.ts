@@ -35,4 +35,4 @@ export const POST = route(async (req) => {
         if (job.status === "sent") counts.exported++; else if (["queued", "sending"].includes(job.status)) counts.pending++; else counts.attention++;
     }
     return NextResponse.json({ success: true, ...counts, message: `${counts.pending} pending exports, ${counts.exported} previously exported, ${counts.attention} needing repair. See Email Center for provider status.` });
-}, true);
+}, true, { conflictRetries: 8 });

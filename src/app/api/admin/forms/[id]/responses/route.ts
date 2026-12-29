@@ -202,4 +202,5 @@ export const POST = route(
     });
   },
   true,
+  { conflictRetries: 8 },
 );
