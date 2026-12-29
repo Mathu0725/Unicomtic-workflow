@@ -7,12 +7,13 @@ const id = (value: unknown) => typeof value === "string" ? value.match(/\/spread
 export function sheetTargetChanged(db: DatabaseStore, job: OutboxJob) {
     if (job.type !== "sheet") return false;
     if (job.payload.provinceApplication) {
+        if (!job.payload.provinceView) return true;
         const applicationId = job.payload.rows?.[0]?.applicationId;
         const formId = job.payload.provinceFormId || (applicationId && db.formSubmissions?.find(s => s.application_id === applicationId)?.form_id);
         const form = formId ? db.customForms.find(f => f.id === formId) : undefined;
         if (formId && !form) return true;
         const target = formSheetTarget(db.integrations, form, "applications");
-        return !target || id(job.payload.sheetId) !== id(target.sheet_id) || sheetTabKey(job.payload.sheetName || "") === sheetTabKey(target.sheet_name);
+        return !target || id(job.payload.sheetId) !== id(target.sheet_id) || sheetTabKey(job.payload.provinceSourceTab || "") !== sheetTabKey(target.sheet_name) || sheetTabKey(job.payload.sheetName || "") === sheetTabKey(target.sheet_name);
     }
     if (job.payload.workshopId) {
         const target=workshopSheetTarget(db.workshops.find(workshop=>workshop.id===job.payload.workshopId));

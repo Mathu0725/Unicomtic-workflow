@@ -61,6 +61,7 @@ it("retries the province export queue after a concurrent commit", async () => {
   storage.data.students.push({ id: "student1", district: "Jaffna", full_name: "Test", email: "test@example.test", phone: "1", nic: "1" });
   storage.data.registrations.push({ id: "reg1", reference_no: "REG-1" });
   storage.data.applications.push({ id: "app1", student_id: "student1", registration_id: "reg1", application_no: "APP-1", ol_results: {}, al_results: {}, emergency_contact: {} });
+  storage.data.formSubmissions[0].application_id = "app1";
   const response = await syncAdmissions(request("/api/admin/sheets-sync", { syncType: "province-applications" }), {});
   expect(response.status).toBe(200);
   expect(storage.calls).toBe(2);
