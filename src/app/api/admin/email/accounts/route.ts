@@ -23,7 +23,7 @@ import { providerFailure } from "@/lib/errors/provider-error";
 export const dynamic = "force-dynamic";
 export const GET = route(
   async () => {
-    const db = await readDatabaseFields(["integrations", "emailAccounts", "queueControl", "outbox"]);
+    const db = await readDatabaseFields(["integrations", "emailAccounts", "queueControl", "outbox"], "email_budget");
     return NextResponse.json(
       {
         success: true,

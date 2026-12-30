@@ -1,9 +1,22 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const state = vi.hoisted(() => ({ db: null as any, rpcMissing: false, error: false, calls: [] as string[], fields: [] as string[] }));
+const state = vi.hoisted(() => ({ db: null as any, rpcMissing: false, dashboardAvailable: false, error: false, calls: [] as string[], fields: [] as string[] }));
 vi.mock("../../src/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (_name: string, args: { requested_fields: string[] }) => {
+    if (_name === "read_email_budget_state") {
+      state.calls.push("email_budget");
+      return { data: null, error: { code: state.error ? "57014" : "PGRST202" } };
+    }
+    if (_name === "read_dashboard_state") {
+      state.calls.push("dashboard");
+      if (!state.dashboardAvailable) return { data: null, error: { code: "PGRST202" } };
+      const row = structuredClone(state.db);
+      row.version = 7;
+      row.outbox = row.outbox.map(({ type, status }: any) => ({ type, status }));
+      row.formSubmissions = row.formSubmissions.map(({ form_id }: any) => ({ form_id }));
+      return { data: row, error: null };
+    }
     state.calls.push("rpc");
     state.fields = args.requested_fields;
     if (state.rpcMissing) return { data: null, error: { code: "PGRST202" } };
@@ -22,13 +35,29 @@ import { initialDatabase, readDatabaseFields } from "../../src/lib/data/reposito
 import { POST as login } from "../../src/app/api/auth/login/route";
 import { GET as queueCheck } from "../../src/app/api/cron/process-queue/route";
 import { GET as integrations } from "../../src/app/api/admin/integrations/route";
+import { GET as stats } from "../../src/app/api/admin/stats/route";
 import { SESSION_COOKIE, signSession } from "../../src/lib/security/session";
 
 beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co");
-  state.db = structuredClone(initialDatabase()); state.rpcMissing = false; state.error = false; state.calls = []; state.fields = [];
+  state.db = structuredClone(initialDatabase()); state.rpcMissing = false; state.dashboardAvailable = false; state.error = false; state.calls = []; state.fields = [];
 });
 afterEach(() => vi.unstubAllEnvs());
+
+it("preserves dashboard results when the compact projection is available", async () => {
+  vi.stubEnv("APP_SECRET", "test-session-secret-at-least-32-characters");
+  state.db.outbox = [{ type: "email", status: "sent", payload: { body: "private" } }];
+  const cookie = `${SESSION_COOKIE}=${signSession({ name: "Admin", email: "root@example.test", role: "super_admin" })}`;
+  const request = () => new NextRequest("http://localhost/api/admin/stats", { headers: { cookie } });
+  const baseline = await stats(request(), undefined);
+  expect(baseline.status).toBe(200);
+  expect(state.calls).toEqual(["dashboard", "rpc"]);
+  state.calls = []; state.dashboardAvailable = true;
+  const compact = await stats(request(), undefined);
+  expect(compact.status).toBe(200);
+  expect(await compact.json()).toEqual(await baseline.json());
+  expect(state.calls).toEqual(["dashboard"]);
+});
 
 it("returns only requested fields using the optimized RPC", async () => {
   const db = await readDatabaseFields(["students", "registrations"]);
@@ -47,6 +76,13 @@ it("does not amplify a database timeout with another query", async () => {
   state.error = true;
   await expect(readDatabaseFields(["students", "registrations"])).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
   expect(state.calls).toEqual(["rpc"]);
+});
+it("uses the existing email projection only if the compact RPC is absent", async () => {
+  await readDatabaseFields(["integrations", "emailAccounts", "queueControl", "outbox"], "email_budget");
+  expect(state.calls).toEqual(["email_budget", "rpc"]);
+  state.calls = []; state.error = true;
+  await expect(readDatabaseFields(["integrations", "emailAccounts", "queueControl", "outbox"], "email_budget")).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
+  expect(state.calls).toEqual(["email_budget"]);
 });
 
 it("reads only staff accounts for a staff login", async () => {

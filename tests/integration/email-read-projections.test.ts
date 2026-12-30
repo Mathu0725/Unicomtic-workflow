@@ -19,6 +19,7 @@ vi.mock("../../src/lib/supabase/admin", () => ({ createAdminClient: () => ({
     return { data: row, error: null };
   } }) }) }),
   rpc: async (_name: string, args: any) => {
+    if (_name === "read_email_budget_state") return { data: null, error: { code: "PGRST202" } };
     if (_name === "read_platform_state_fields") {
       state.queries.push(["version", ...args.requested_fields.map((field: string) => `${field}:data->${field}`)].join(","));
       if (state.failNextProjection) { state.failNextProjection = false; return { data: null, error: { code: "NETWORK" } }; }

@@ -219,7 +219,7 @@ export async function transaction<T>(fn: (db: DatabaseStore) => Promise<T> | T, 
 export async function readDatabase() { return (await load()).data; }
 
 /** Fresh read-only projections; transactions always load the complete snapshot. */
-export async function readDatabaseFields(fields: readonly DatabaseField[]): Promise<DatabaseStore> {
+export async function readDatabaseFields(fields: readonly DatabaseField[], projection?: "dashboard" | "email_budget"): Promise<DatabaseStore> {
     const selected = [...new Set(fields)];
     if (selected.some(field => !/^[A-Za-z][A-Za-z0-9]*$/.test(field))) throw new Error("Invalid database field");
     let db: DatabaseStore;
@@ -227,9 +227,10 @@ export async function readDatabaseFields(fields: readonly DatabaseField[]): Prom
     else {
         const client = createAdminClient();
         // Expand the snapshot once when projecting multiple fields.
-        let result = selected.length > 1
+        let result = projection ? await client.rpc(projection === "dashboard" ? "read_dashboard_state" : "read_email_budget_state") : selected.length > 1
             ? await client.rpc("read_platform_state_fields", { requested_fields: selected })
             : { data: null, error: { code: "PGRST202" } };
+        if (projection && result.error?.code === "PGRST202") result = await client.rpc("read_platform_state_fields", { requested_fields: selected });
         if (result.error?.code === "PGRST202") {
             result = await client.from("platform_state")
                 .select(["version", ...selected.map(field => `${field}:data->${field}`)].join(","))
