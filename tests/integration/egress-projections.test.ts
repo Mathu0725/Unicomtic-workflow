@@ -4,6 +4,10 @@ import { NextRequest } from "next/server";
 const state = vi.hoisted(() => ({ db: null as any, rpcMissing: false, dashboardAvailable: false, error: false, calls: [] as string[], fields: [] as string[] }));
 vi.mock("../../src/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (_name: string, args: { requested_fields: string[] }) => {
+    if (_name === "read_email_budget_state") {
+      state.calls.push("email_budget");
+      return { data: null, error: { code: state.error ? "57014" : "PGRST202" } };
+    }
     if (_name === "read_dashboard_state") {
       state.calls.push("dashboard");
       if (!state.dashboardAvailable) return { data: null, error: { code: "PGRST202" } };
@@ -72,6 +76,13 @@ it("does not amplify a database timeout with another query", async () => {
   state.error = true;
   await expect(readDatabaseFields(["students", "registrations"])).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
   expect(state.calls).toEqual(["rpc"]);
+});
+it("uses the existing email projection only if the compact RPC is absent", async () => {
+  await readDatabaseFields(["integrations", "emailAccounts", "queueControl", "outbox"], "email_budget");
+  expect(state.calls).toEqual(["email_budget", "rpc"]);
+  state.calls = []; state.error = true;
+  await expect(readDatabaseFields(["integrations", "emailAccounts", "queueControl", "outbox"], "email_budget")).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
+  expect(state.calls).toEqual(["email_budget"]);
 });
 
 it("reads only staff accounts for a staff login", async () => {

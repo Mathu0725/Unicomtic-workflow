@@ -16,7 +16,7 @@ export class RequestError extends AppError {
         super(details.code || statusCode(status), message, status, details, details.retryable === true, details.action);
     }
 }
-type RouteOptions = { submission?: boolean; conflictRetries?: number; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; readFields?: readonly DatabaseField[] | ((req: NextRequest) => readonly DatabaseField[] | undefined); projection?: "dashboard"; bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
+type RouteOptions = { submission?: boolean; conflictRetries?: number; transactionalGet?: boolean; processJobs?: boolean; readOnly?: boolean; database?: boolean; readFields?: readonly DatabaseField[] | ((req: NextRequest) => readonly DatabaseField[] | undefined); projection?: "dashboard" | "email_budget"; bodyLimit?: number; candidate?: boolean; receiptScope?: (req: NextRequest) => string; authorize?: (req: NextRequest, context: any, db: DatabaseStore) => string | void };
 
 async function requestBody(req: NextRequest, limit: number) {
     const deadline = Date.now() + 15000;
