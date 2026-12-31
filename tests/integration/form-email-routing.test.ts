@@ -179,14 +179,19 @@ it("switches secure-link access off and on without changing the public form link
   expect((await application()).status).toBe(401);
 });
 it("lets a previously registered candidate submit an open application without an invitation", async () => {
+  let registrationId = "";
   await transaction((db) => {
     const reg = registrationFor(canonicalStudent(person()));
     reg.status = "registered";
+    registrationId = reg.id;
   });
   expect((await application()).status).toBe(200);
   const db = await readDatabase();
-  expect(db.registrations).toHaveLength(2);
-  expect(db.registrations.filter(registration => registration.source === "direct_application")).toHaveLength(1);
+  expect(db.students).toHaveLength(1);
+  expect(db.registrations).toHaveLength(1);
+  expect(db.registrations[0]).toMatchObject({ id: registrationId, status: "applied" });
+  expect(db.applications[0].registration_id).toBe(registrationId);
+  expect(db.formSubmissions[0].registration_id).toBe(registrationId);
 });
 it("opens a workshop form immediately after matching reference and email without granting tracking access", async () => {
   await transaction((db) => {

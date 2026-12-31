@@ -30,12 +30,19 @@ const reference = (prefix: string) => `${prefix}-${new Date().getFullYear().toSt
 export function audit(action: string, entity: string, id: string, changes: any) {
     getDb().auditLogs.push({ id: randomUUID(), action, entity_name: entity, entity_id: id, user_email: "admissions-service", changes, created_at: now() });
 }
-export function canonicalStudent(data: Record<string, any>, verifiedStudentId?: string, isolatedApplication = false): Student {
+export function canonicalStudent(data: Record<string, any>, verifiedStudentId?: string, isolatedApplication = false, registrationCampaignId?: string): Student {
     const db = getDb(), email = normalizeEmail(data.email), nic = normalizeNic(data.nic), phone = normalizePhone(data.phone);
     const emailError = emailValidationMessage(email);
     if (emailError) throw new RequestError(emailError, 400, { errors: { email: emailError } });
     if (!nicRegex.test(nic) || !phoneRegex.test(phone) || String(data.fullName || "").trim().length < 3)
         throw new RequestError("Full name, valid email, NIC and Sri Lankan mobile number are required.");
+    if (isolatedApplication && registrationCampaignId) {
+        const registeredIds = new Set(db.registrations.filter(r => r.campaign_id === registrationCampaignId).map(r => r.student_id));
+        const registered = db.students.filter(s => registeredIds.has(s.id) && normalizeEmail(s.email) === email && normalizeNic(s.nic) === nic);
+        if (registered.length > 1)
+            throw new RequestError("Multiple registrations match these details. Contact admissions to correct the records.", 409, { code: "IDENTITY_CONFLICT", action: "contact_admissions" });
+        if (registered[0]) return registered[0];
+    }
     const verifiedIsolated = verifiedStudentId && db.students.find(s => s.id === verifiedStudentId && s.identity_scope === "open_application");
     const candidates = verifiedIsolated ? [verifiedIsolated] : db.students.filter(s => s.identity_scope !== "open_application");
     const matches = isolatedApplication ? [] : candidates.filter(s => normalizeEmail(s.email) === email || normalizeNic(s.nic) === nic || normalizePhone(s.phone) === phone);
@@ -250,7 +257,8 @@ export function submitCustomForm(form: CustomForm, input: Record<string, any>, o
     const openApplication = form.type === "application" && !formRequiresCandidateAccess(form);
     if (openApplication && db.formSubmissions.some(sub => sub.form_id === form.id && normalizeEmail(sub.data.email || db.students.find(student => student.id === sub.student_id)?.email) === normalizeEmail(data.email)))
         throw new RequestError("This email has already submitted an application for this form.", 409, { isDuplicate: true, code: "DUPLICATE_APPLICATION", action: "contact_admissions" });
-    const student = canonicalStudent(data, options.verifiedStudentId, openApplication && !options.verifiedStudentId);
+    const campaignId = form.campaign_id || db.campaigns.find(campaign => campaign.is_active)?.id;
+    const student = canonicalStudent(data, options.verifiedStudentId, openApplication && !options.verifiedStudentId, campaignId);
     if (options.verifiedStudentId && student.id !== options.verifiedStudentId) throw new RequestError("Use the details of the candidate verified by this email link.", 403);
     const hadRegistration = db.registrations.some(registration => registration.student_id === student.id && registration.campaign_id === (form.campaign_id || db.campaigns.find(campaign => campaign.is_active)?.id));
     const reg = registrationFor(student, form.campaign_id, form.type !== "registration");
