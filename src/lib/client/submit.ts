@@ -87,7 +87,12 @@ export async function submitRequest(url: string, payload: unknown) {
                 }
                 return response;
             }
-            if (![429, 503].includes(response.status) || data?.retryable === false || attempt >= 3) return response;
+            // Only retry responses that confirm the handler did not commit.
+            // A proxy 503, unreadable response, or failed connection may hide
+            // a completed commit; leave those for explicit recovery.
+            const safeToRetry = data?.success === false && data?.retryable === true &&
+                (response.status === 429 && data?.code === "RATE_LIMITED" || response.status === 503 && data?.code === "DATABASE_BUSY");
+            if (!safeToRetry || attempt >= 3) return response;
             const wait = retryAfterMs(response.headers.get("retry-after"));
             if (wait > 10000) return response;
             await sleep(Math.max(500 * 2 ** attempt, wait) + Math.random() * 300);
@@ -97,8 +102,7 @@ export async function submitRequest(url: string, payload: unknown) {
                 if (saved) return saved;
                 throw error;
             }
-            if (attempt >= 3) throw error;
-            await sleep(500 * 2 ** attempt + Math.random() * 300);
+            throw error;
         }
     }
 }
