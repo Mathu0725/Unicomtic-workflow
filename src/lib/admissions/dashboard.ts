@@ -3,6 +3,28 @@ import type { Application, Registration, Student } from "@/lib/data/store";
 const DAY = 86_400_000;
 const COLOMBO_OFFSET = 330 * 60_000;
 
+// Older open applications created a second registration for an existing person.
+// Keep both records intact, but count a uniquely matched original only once.
+export function dashboardRegistrations(registrations: Registration[], students: Student[]): Registration[] {
+  const studentsById = new Map(students.map(student => [student.id, student]));
+  const identity = (registration: Registration) => {
+    const student = studentsById.get(registration.student_id);
+    const email = (student?.email || "").trim().toLowerCase();
+    const nic = (student?.nic || "").replace(/\s/g, "").toUpperCase();
+    return registration.campaign_id && email && nic ? JSON.stringify([registration.campaign_id, email, nic]) : undefined;
+  };
+  const originals = new Map<string, number>();
+  for (const registration of registrations) {
+    if (registration.source === "direct_application") continue;
+    const key = identity(registration);
+    if (key) originals.set(key, (originals.get(key) || 0) + 1);
+  }
+  return registrations.filter(registration => {
+    const key = identity(registration);
+    return registration.source !== "direct_application" || !key || originals.get(key) !== 1;
+  });
+}
+
 function dayKey(time: number) {
   return new Date(time + COLOMBO_OFFSET).toISOString().slice(0, 10);
 }
