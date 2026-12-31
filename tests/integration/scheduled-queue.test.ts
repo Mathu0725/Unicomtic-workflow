@@ -5,8 +5,9 @@ import path from "node:path";
 import { NextRequest } from "next/server";
 const dispatch = vi.hoisted(() => vi.fn());
 const idleTick = vi.hoisted(() => vi.fn());
+const fastRead = vi.hoisted(() => vi.fn());
 vi.mock("../../src/lib/jobs/outbox", async importOriginal => ({ ...await importOriginal<object>(), processOutbox: dispatch }));
-vi.mock("../../src/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: idleTick }) }));
+vi.mock("../../src/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: idleTick, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: fastRead }) }) }) }) }));
 import { transaction, readDatabase } from "../../src/lib/data/repository";
 import { runScheduledQueue } from "../../src/lib/jobs/scheduled-queue";
 import { GET, POST, HEAD } from "../../src/app/api/cron/process-queue/route";
@@ -24,6 +25,7 @@ beforeEach(async () => {
     vi.stubEnv("DATA_DIR", dir); vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://mock.supabase.co"); vi.stubEnv("SEED_DEMO_DATA", "false"); vi.stubEnv("CRON_SECRET", secret);
     dispatch.mockReset(); dispatch.mockResolvedValue({ sent: 0, failed: 0, processed: 0, batches: 0 });
     idleTick.mockReset(); idleTick.mockResolvedValue({ data: null, error: { message: "unsupported" } });
+    fastRead.mockReset(); fastRead.mockResolvedValue({ data: {}, error: null });
     await transaction(() => {});
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
@@ -137,6 +139,22 @@ it("does not start a heavier transaction when the idle RPC times out", async () 
     idleTick.mockResolvedValueOnce({ data: null, error: { code: "57014" } });
     await expect(runScheduledQueue()).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
     expect(idleTick).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+});
+it("backs off without invoking the idle RPC or dispatch when the SMS queue read fails", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co");
+    fastRead.mockResolvedValueOnce({ data: null, error: { code: "57014" } });
+    await expect(runScheduledQueue()).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
+    expect(fastRead).toHaveBeenCalledTimes(1);
+    expect(idleTick).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+});
+it("backs off without invoking the idle RPC or dispatch when the WhatsApp queue read fails", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co");
+    fastRead.mockResolvedValueOnce({ data: {}, error: null }).mockResolvedValueOnce({ data: null, error: { code: "57014" } });
+    await expect(runScheduledQueue()).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
+    expect(fastRead).toHaveBeenCalledTimes(2);
+    expect(idleTick).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
 });
 it.each(["queued", "sending"] as const)("processes %s jobs instead of taking the idle path", async status => {

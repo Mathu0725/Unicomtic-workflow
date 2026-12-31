@@ -3,6 +3,7 @@ import { storageMode, transaction } from "../data/repository";
 import { createAdminClient } from "../supabase/admin";
 import { autoCampaignExists, autoCompletionKey, available, isOneOffAutomaticCampaign, previewToken, queueSms, recentPhoneContact, renderSms, smsCandidates, smsExpiry, smsRetentionMs, smsState, sriLankaDay } from "./core";
 import type { SmsState } from "./types";
+import { AppError } from "../errors/app-error";
 
 export function smsTickRequired(state: SmsState | null | undefined, now = Date.now(), dispatchEnabled = true) {
   if (!state) return false;
@@ -28,9 +29,9 @@ export async function smsWorkerHasWork(now = Date.now()) {
   if (storageMode() !== "supabase") return true;
   try {
     const { data, error } = await createAdminClient().from("platform_state").select("sms:data->sms").eq("id", "admissions").maybeSingle();
-    if (error || !data) return true;
+    if (error || !data) throw new Error("SMS queue read failed");
     return smsTickRequired((data as unknown as { sms?: SmsState | null }).sms, now, Boolean(process.env.TEXTLK_API_TOKEN));
-  } catch { return true; }
+  } catch { throw new AppError("DATABASE_UNAVAILABLE", "Could not check the SMS queue. The scheduler will retry.", 503, {}, true, "retry"); }
 }
 
 export async function runSmsQueue(limit = 25, now = Date.now()) {

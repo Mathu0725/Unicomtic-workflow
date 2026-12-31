@@ -6,19 +6,20 @@ import { whatsAppState } from "./consent";
 import { templatePayload } from "./send";
 import { listMetaTemplates } from "./templates";
 import { whatsappWebhookFingerprint } from "./webhook";
+import { AppError } from "../errors/app-error";
 
 export async function whatsAppWorkDue(now = Date.now()) {
   const isDue = (due?: string) => !!due && (!Number.isFinite(Date.parse(due)) || Date.parse(due) <= now);
   try {
     if (storageMode() === "supabase") {
       const { data, error } = await createAdminClient().from("platform_state").select("due:data->whatsapp->automationNextRun,campaignDue:data->whatsapp->campaignNextRun").eq("id", "admissions").maybeSingle();
-      if (error || !data) return { automation: true, campaign: true };
+      if (error || !data) throw new Error("WhatsApp queue read failed");
       const result = data as unknown as { due?: string; campaignDue?: string };
       return { automation: isDue(result.due), campaign: isDue(result.campaignDue) };
     }
     const state = (await readDatabase()).whatsapp;
     return { automation: isDue(state?.automationNextRun), campaign: isDue(state?.campaignNextRun) };
-  } catch { return { automation: true, campaign: true }; }
+  } catch { throw new AppError("DATABASE_UNAVAILABLE", "Could not check the WhatsApp queue. The scheduler will retry.", 503, {}, true, "retry"); }
 }
 export async function whatsAppWorkerHasWork(now = Date.now()) { return (await whatsAppWorkDue(now)).automation; }
 

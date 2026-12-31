@@ -9,16 +9,22 @@ import { smsState } from "../sms/core";
 import { runWhatsAppAutomation, whatsAppWorkDue } from "../whatsapp/automation-worker";
 import { runWhatsAppCampaign } from "../whatsapp/campaign-worker";
 
+const isStorageFailure = (error: unknown) => error instanceof AppError && ["DATABASE_UNAVAILABLE", "COMMIT_UNCONFIRMED"].includes(error.code);
+
 export async function runScheduledQueue() {
     const id = randomUUID(), started = Date.now();
     // SMS has its own durable queue and must run even when the email queue is idle.
-    try { if (await smsWorkerHasWork()) await runSmsQueue(); } catch {
+    // An unavailable queue read must not trigger full-snapshot transactions.
+    // Fail the tick so the external worker backs off and retries later.
+    const smsDue = await smsWorkerHasWork();
+    try { if (smsDue) await runSmsQueue(); } catch (error) {
         recordEvent("SMS_WORKER_FAILED", { status: 503 });
+        if (isStorageFailure(error)) throw error;
         try { await transaction(db => { smsState(db).lastWorkerErrorAt = new Date().toISOString(); }, { maxConflictRetries: 3 }); } catch { /* The database itself may be unavailable. */ }
     }
     const due = await whatsAppWorkDue();
-    try { if (due.automation) await runWhatsAppAutomation(); } catch { recordEvent("WHATSAPP_WORKER_FAILED", { status: 503 }); }
-    try { if (due.campaign) await runWhatsAppCampaign(); } catch { recordEvent("WHATSAPP_CAMPAIGN_WORKER_FAILED", { status: 503 }); }
+    try { if (due.automation) await runWhatsAppAutomation(); } catch (error) { recordEvent("WHATSAPP_WORKER_FAILED", { status: 503 }); if (isStorageFailure(error)) throw error; }
+    try { if (due.campaign) await runWhatsAppCampaign(); } catch (error) { recordEvent("WHATSAPP_CAMPAIGN_WORKER_FAILED", { status: 503 }); if (isStorageFailure(error)) throw error; }
     const fastPath = await tryIdleQueueWorkerTick();
     if (fastPath === "already_running") return { skipped: true, reason: "already_running", sent: 0, failed: 0, processed: 0, batches: 0 };
     if (fastPath === "idle") return { skipped: false, sent: 0, failed: 0, processed: 0, batches: 0 };

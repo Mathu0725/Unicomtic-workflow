@@ -15,7 +15,7 @@ it("reads only the next-run marker and skips full database snapshots when idle",
   mock.maybeSingle.mockResolvedValueOnce({ data: { due: new Date(Date.now() - 1000).toISOString() }, error: null });
   expect(await whatsAppWorkerHasWork()).toBe(true);
   mock.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: "database error" } });
-  expect(await whatsAppWorkerHasWork()).toBe(true);
+  await expect(whatsAppWorkerHasWork()).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
 });
 
 it("checks campaign and automation markers with one small query", async () => {
